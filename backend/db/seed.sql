@@ -1,7 +1,7 @@
 INSERT INTO site_settings (setting_key, setting_value) VALUES
   ('site_name', 'Vasudhaiva Tourism'),
   ('site_tagline', 'Meaningful journeys. A world of connection.'),
-  ('logo_url', '/assets/logo.svg'),
+  ('logo_url', '/assets/vasudhaiva-logo.png'),
   ('footer_statement', 'Thoughtfully designed journeys across India and beyond, shaped around the people and places that make travel meaningful.'),
   ('footer_explore_title', 'Explore'),
   ('footer_company_title', 'Company'),
@@ -22,14 +22,14 @@ ON CONFLICT (slug) DO NOTHING;
 UPDATE site_settings
 SET setting_value = CASE setting_key
   WHEN 'site_tagline' THEN 'Meaningful journeys. A world of connection.'
-  WHEN 'logo_url' THEN '/assets/logo.svg'
+  WHEN 'logo_url' THEN '/assets/vasudhaiva-logo.png'
   WHEN 'contact_email' THEN ''
   WHEN 'contact_phone' THEN ''
   WHEN 'address' THEN ''
 END,
 updated_at = NOW()
 WHERE (setting_key = 'site_tagline' AND setting_value IN ('Journeys That Reconnect You With The World', 'Journeys that reconnect you with the world'))
-   OR (setting_key = 'logo_url' AND setting_value = '/frontend/assets/logo.svg')
+   OR (setting_key = 'logo_url' AND setting_value IN ('/frontend/assets/logo.svg', '/assets/logo.svg'))
    OR (setting_key = 'contact_email' AND setting_value = 'hello@vasudhatourism.com')
    OR (setting_key = 'contact_phone' AND setting_value = '+91 90000 00000')
    OR (setting_key = 'address' AND setting_value = 'Vasudhaiva Tourism Headquarters, India');

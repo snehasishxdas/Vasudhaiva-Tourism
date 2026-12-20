@@ -135,6 +135,23 @@ async function initDb() {
       );
       console.log('[DB] Vasudhaiva Tourism starter content is ready');
     }
+    const logoMigrationName = 'vasudhaiva-logo-default-v1';
+    const logoMigration = await client.query(
+      'SELECT 1 FROM app_migrations WHERE migration_name = $1',
+      [logoMigrationName]
+    );
+    if (logoMigration.rowCount === 0) {
+      await client.query(
+        `UPDATE site_settings
+         SET setting_value = $1, updated_at = NOW()
+         WHERE setting_key = 'logo_url' AND setting_value IN ($2, $3)`,
+        ['/assets/vasudhaiva-logo.png', '/assets/logo.svg', '/frontend/assets/logo.svg']
+      );
+      await client.query(
+        'INSERT INTO app_migrations (migration_name) VALUES ($1)',
+        [logoMigrationName]
+      );
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');

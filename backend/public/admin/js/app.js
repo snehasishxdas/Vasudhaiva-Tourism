@@ -169,13 +169,42 @@ async function loadSettings() {
         saveSetting(key, input.value);
       });
     });
+    list.querySelectorAll('.logo-upload-input').forEach(input => {
+      input.addEventListener('change', async () => {
+        const file = input.files[0];
+        if (!file) return;
+        const row = input.closest('.setting-row');
+        const settingInput = row.querySelector('.setting-input');
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('alt_text', 'Vasudhaiva Tourism logo');
+        try {
+          const result = await api('/admin/api/media', { method: 'POST', body: formData });
+          if (!result.media || typeof result.media.url !== 'string') {
+            throw new Error('Logo upload did not return a media URL.');
+          }
+          await api('/admin/api/settings/logo_url', {
+            method: 'PUT',
+            body: JSON.stringify({ setting_value: result.media.url }),
+          });
+          settingInput.value = result.media.url;
+          toast('Logo updated and published');
+        } catch (error) {
+          toast(error.message, true);
+        } finally {
+          input.value = '';
+        }
+      });
+    });
   } catch (e) { toast(e.message, true); }
 }
 function settingsRowHTML(s) {
+  const isLogo = s.setting_key === 'logo_url';
   return `
     <div class="setting-row" data-key="${escapeHtml(s.setting_key)}">
       <div class="setting-key">${escapeHtml(s.setting_key)}<small>${escapeHtml(s.setting_key)}</small></div>
       <input type="text" class="setting-input" value="${escapeHtml(s.setting_value || '')}">
+      ${isLogo ? '<label class="btn btn-outline btn-sm logo-upload">Upload logo<input type="file" class="logo-upload-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden></label>' : ''}
       <button class="btn save-setting btn-sm btn-primary">Save</button>
     </div>
   `;

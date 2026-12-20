@@ -99,12 +99,13 @@ async function init() {
 
 function renderChrome() {
   const siteName = settings.site_name || 'Vasudhaiva Tourism';
-  const logoUrl = isSafeUrl(settings.logo_url) ? settings.logo_url : '';
-  const brandMarkup = `${logoUrl ? `<img src="${escapeHtml(logoUrl)}" alt="">` : ''}<span>${escapeHtml(siteName)}</span>`;
+  const logoUrl = isSafeUrl(settings.logo_url) ? settings.logo_url : '/assets/vasudhaiva-logo.png';
+  const brandMarkup = `<img src="${escapeHtml(logoUrl)}" alt=""><span>${escapeHtml(siteName)}</span>`;
   $('#brandName').innerHTML = brandMarkup;
   $('#brandName').setAttribute('aria-label', siteName);
   $('#footerBrand').innerHTML = brandMarkup;
   $('#footerBrand').setAttribute('aria-label', siteName);
+  $('#siteFavicon').href = logoUrl;
   document.title = `${currentPage.title} — ${siteName}`;
   $('#footerStatement').textContent = settings.footer_statement || settings.site_tagline || '';
 
@@ -126,7 +127,6 @@ function renderChrome() {
   }
   if (settings.address) contactInfo.push(`<span>${escapeHtml(settings.address)}</span>`);
   $('#footerContact').innerHTML = contactInfo.join('<br>');
-  $('#navContact').href = links.find(item => /contact/i.test(item.label))?.url || '/contact';
 
   $('#brandName').addEventListener('click', event => {
     if ($('#detail').classList.contains('open')) {
@@ -135,7 +135,6 @@ function renderChrome() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   });
-  $('.pillbtn').addEventListener('click', () => $('#navLinks').classList.toggle('open'));
   $('#navDestination').addEventListener('click', () =>
     $('#stays').scrollIntoView({ behavior: 'smooth' })
   );
@@ -594,7 +593,6 @@ function setupInteractions() {
   });
   document.addEventListener('click', event => {
     if (!event.target.closest('#search')) $$('.pop').forEach(popover => popover.classList.remove('open'));
-    if (!event.target.closest('.nav') && !event.target.closest('.pillbtn')) $('#navLinks').classList.remove('open');
   });
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') closeDetail();
