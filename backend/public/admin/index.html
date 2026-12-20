@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin Panel — Vasudhaiva Tourism</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- Login screen (shown until authenticated) -->
+  <div id="loginScreen">
+    <div class="login-card">
+      <div class="login-brand">
+        <img src="/assets/logo.svg" alt="Vasudhaiva Tourism">
+        <span>Vasudhaiva Tourism</span>
+      </div>
+      <h2>Admin Login</h2>
+      <p>Enter the administrator password to manage the website.</p>
+      <div id="loginError" style="color:#dc2626;font-size:0.85rem;margin-bottom:12px;min-height:20px;display:none;"></div>
+      <form id="adminLoginForm">
+        <div class="form-group">
+          <label>Password</label>
+          <input type="password" id="loginPassword" placeholder="•••••••••••••••" autocomplete="off" required>
+        </div>
+        <button type="submit" class="btn btn-primary" id="loginBtn">Unlock Admin</button>
+      </form>
+      <p style="margin-top:14px;font-size:0.8rem;color:#64748b;">Password is hidden while typing.</p>
+    </div>
+  </div>
+
+  <!-- Admin dashboard (hidden until authenticated) -->
+  <div id="adminApp" class="hide">
+    <nav class="admin-nav">
+      <div class="admin-brand">
+        <img src="/assets/logo.svg" alt="logo">
+        <span>Vasudhaiva <span style="color:#14b8a6;">Tourism</span> Admin</span>
+      </div>
+      <div class="admin-nav-links">
+        <button type="button" class="nav-item active" data-section="dashboard">Dashboard</button>
+        <button type="button" class="nav-item" data-section="settings">Site Settings</button>
+        <button type="button" class="nav-item" data-section="pages">Pages</button>
+        <button type="button" class="nav-item" data-section="sections">Sections</button>
+        <button type="button" class="nav-item" data-section="media">Media Library</button>
+        <button type="button" class="nav-item" data-section="navbar">Navbar Menu</button>
+        <button type="button" class="nav-item" data-section="contacts">Contact Messages</button>
+      </div>
+      <div class="admin-nav-actions">
+        <a href="/" class="btn btn-outline" style="padding:6px 14px;font-size:0.85rem;">View Website</a>
+        <button class="btn btn-primary" id="logoutBtn" style="padding:6px 14px;font-size:0.85rem;">Logout</button>
+      </div>
+    </nav>
+
+    <div class="admin-wrap">
+      <header class="admin-header">
+        <h1 id="adminPageTitle">Dashboard</h1>
+        <p id="adminPageSub">Manage your Vasudhaiva Tourism website. All changes go live instantly.</p>
+      </header>
+
+      <!-- Stats -->
+      <div class="stats-grid" id="stats" style="display:none;">
+        <div class="stat-card"><div class="stat-value" id="statPages">0</div><div class="stat-label">Pages</div></div>
+        <div class="stat-card"><div class="stat-value" id="statSections">0</div><div class="stat-label">Sections</div></div>
+        <div class="stat-card"><div class="stat-value" id="statMedia">0</div><div class="stat-label">Media Items</div></div>
+        <div class="stat-card stat-alert"><div class="stat-value" id="statContacts">0</div><div class="stat-label">Unread Messages</div></div>
+      </div>
+
+      <!-- Dashboard -->
+      <section id="view-dashboard" class="admin-view">
+        <div class="welcome-card">
+          <h2>Welcome back, Administrator</h2>
+          <p>You have full control over Vasudhaiva Tourism. Add, edit or delete pages, sections, images, navbar items and contact messages. Every change is saved to the live database and appears on the website immediately.</p>
+          <div class="quick-actions">
+            <a class="q-card" onclick="showSection('pages')"><span class="q-icon">📄</span><div><div class="q-title">Pages</div><div class="q-desc">Add, edit, delete webpages</div></div></a>
+            <a class="q-card" onclick="showSection('sections')"><span class="q-icon">🧱</span><div><div class="q-title">Sections</div><div class="q-desc">Edit content blocks on each page</div></div></a>
+            <a class="q-card" onclick="showSection('media')"><span class="q-icon">🖼️</span><div><div class="q-title">Media Library</div><div class="q-desc">Upload and manage website images</div></div></a>
+            <a class="q-card" onclick="showSection('navbar')"><span class="q-icon">🧭</span><div><div class="q-title">Navbar Menu</div><div class="q-desc">Reorder and rename navigation links</div></div></a>
+            <a class="q-card" onclick="showSection('contacts')"><span class="q-icon">✉️</span><div><div class="q-title">Messages</div><div class="q-desc">View &amp; mark contact form replies</div></div></a>
+            <a class="q-card" onclick="showSection('settings')"><span class="q-icon">⚙️</span><div><div class="q-title">Site Settings</div><div class="q-desc">Logo, name, tagline, contact info</div></div></a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Settings -->
+      <section id="view-settings" class="admin-view hide">
+        <div class="toolbar"><button class="btn btn-primary" onclick="loadSettings()">Refresh</button></div>
+        <div class="card">
+          <h3>Site Settings</h3>
+          <p class="muted">Edit site-wide values. Changes apply across the whole website instantly.</p>
+          <div id="settingsList" class="settings-list"></div>
+        </div>
+      </section>
+
+      <!-- Pages -->
+      <section id="view-pages" class="admin-view hide">
+        <div class="toolbar">
+          <button class="btn btn-primary" onclick="openPageModal()">+ Add Page</button>
+          <button class="btn btn-outline" onclick="loadPages()">Refresh</button>
+        </div>
+        <div class="card">
+          <h3>Pages</h3>
+          <p class="muted">Manage every webpage. Toggle visibility to show/hide in navbar.</p>
+          <div class="table-wrap" id="pagesTable"></div>
+        </div>
+      </section>
+
+      <!-- Sections -->
+      <section id="view-sections" class="admin-view hide">
+        <div class="toolbar">
+          <label style="margin-right:10px;font-size:0.9rem;color:#475569;">Page:</label>
+          <select id="sectionPageSelect" style="padding:6px 10px;border-radius:8px;border:1px solid #e2e8f0;"></select>
+          <button class="btn btn-primary" onclick="openSectionModal()">+ Add Section</button>
+          <button class="btn btn-outline" onclick="loadSections()">Refresh</button>
+        </div>
+        <div class="card">
+          <h3>Sections</h3>
+          <p class="muted">Content blocks within each page. Drag order by changing sort order.</p>
+          <div class="table-wrap" id="sectionsTable"></div>
+        </div>
+      </section>
+
+      <!-- Media -->
+      <section id="view-media" class="admin-view hide">
+        <div class="toolbar">
+          <button class="btn btn-primary" onclick="openMediaModal()">+ Upload Image</button>
+          <button class="btn btn-outline" onclick="loadMedia()">Refresh</button>
+        </div>
+        <div class="card">
+          <h3>Media Library</h3>
+          <p class="muted">All website images. Used by sections across pages.</p>
+          <div class="media-grid" id="mediaGrid"></div>
+        </div>
+      </section>
+
+      <!-- Navbar -->
+      <section id="view-navbar" class="admin-view hide">
+        <div class="toolbar">
+          <button class="btn btn-primary" onclick="openNavbarModal()">+ Add Menu Item</button>
+          <button class="btn btn-outline" onclick="loadNavbar()">Refresh</button>
+        </div>
+        <div class="card">
+          <h3>Navbar Menu</h3>
+          <p class="muted">Menu items shown in the website header. Change order to reorder the navbar.</p>
+          <div class="table-wrap" id="navbarTable"></div>
+        </div>
+      </section>
+
+      <!-- Contacts -->
+      <section id="view-contacts" class="admin-view hide">
+        <div class="toolbar">
+          <button class="btn btn-outline" onclick="loadContacts()">Refresh</button>
+        </div>
+        <div class="card">
+          <h3>Contact Messages</h3>
+          <p class="muted">All contact form submissions. Mark each as solved or unsolved.</p>
+          <div class="table-wrap" id="contactsTable"></div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+
+  <!-- ===== Modals ===== -->
+  <div class="modal-overlay hide" id="genericModal">
+    <div class="modal" id="genericModalContent"></div>
+    <button class="modal-close" id="genericModalClose">&times;</button>
+  </div>
+
+  <script src="js/app.js"></script>
+</body>
+</html>

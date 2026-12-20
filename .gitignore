@@ -1,0 +1,11 @@
+/.env
+/.env.local
+backend/.env
+backend/node_modules/
+backend/uploads/*
+!backend/uploads/.gitkeep
+node_modules/
+.neon
+.env.local
+.vercel/
+*.log
