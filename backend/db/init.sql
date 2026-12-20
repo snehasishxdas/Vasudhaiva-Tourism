@@ -84,14 +84,14 @@ CREATE TABLE IF NOT EXISTS app_migrations (
     applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS admin_sessions (
+CREATE TABLE IF NOT EXISTS public.admin_sessions (
     token_hash CHAR(64) PRIMARY KEY,
     expires_at TIMESTAMPTZ NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_admin_sessions_expiry ON admin_sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_expiry ON public.admin_sessions(expires_at);
 
-CREATE TABLE IF NOT EXISTS admin_login_attempts (
+CREATE TABLE IF NOT EXISTS public.admin_login_attempts (
     remote_address VARCHAR(255) PRIMARY KEY,
     failed_attempts INTEGER NOT NULL DEFAULT 0,
     blocked_until TIMESTAMPTZ,

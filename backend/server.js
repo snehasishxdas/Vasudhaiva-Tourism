@@ -80,6 +80,35 @@ async function query(text, params = []) {
   }
 }
 
+let adminAuthSchemaInitialization;
+function ensureAdminAuthSchema() {
+  if (!adminAuthSchemaInitialization) {
+    adminAuthSchemaInitialization = (async () => {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS public.admin_sessions (
+          token_hash CHAR(64) PRIMARY KEY,
+          expires_at TIMESTAMPTZ NOT NULL
+        )
+      `);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS public.admin_login_attempts (
+          remote_address VARCHAR(255) PRIMARY KEY,
+          failed_attempts INTEGER NOT NULL DEFAULT 0,
+          blocked_until TIMESTAMPTZ,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await pool.query(
+        'CREATE INDEX IF NOT EXISTS idx_admin_sessions_expiry ON public.admin_sessions(expires_at)'
+      );
+    })().catch(error => {
+      adminAuthSchemaInitialization = undefined;
+      throw error;
+    });
+  }
+  return adminAuthSchemaInitialization;
+}
+
 function sendPublicError(res, error) {
   console.error('[API] Public request failed:', error);
   res.status(500).json({ success: false, error: 'The request could not be completed.' });
@@ -88,21 +117,7 @@ function sendPublicError(res, error) {
 async function initDb() {
   const sql = fs.readFileSync(path.join(__dirname, 'db', 'init.sql'), 'utf8');
   await pool.query(sql);
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS admin_sessions (
-      token_hash CHAR(64) PRIMARY KEY,
-      expires_at TIMESTAMPTZ NOT NULL
-    )
-  `);
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS admin_login_attempts (
-      remote_address VARCHAR(255) PRIMARY KEY,
-      failed_attempts INTEGER NOT NULL DEFAULT 0,
-      blocked_until TIMESTAMPTZ,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `);
-  await pool.query('CREATE INDEX IF NOT EXISTS idx_admin_sessions_expiry ON admin_sessions(expires_at)');
+  await ensureAdminAuthSchema();
   console.log('[DB] Schema initialized');
 
   const seed = fs.readFileSync(path.join(__dirname, 'db', 'seed.sql'), 'utf8');
@@ -263,9 +278,10 @@ async function requireAdmin(req, res, next) {
     return res.status(401).json({ success: false, error: 'Unauthorized' });
   }
   try {
+    await ensureAdminAuthSchema();
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const rows = await query(
-      'SELECT 1 FROM admin_sessions WHERE token_hash = $1 AND expires_at > NOW()',
+      'SELECT 1 FROM public.admin_sessions WHERE token_hash = $1 AND expires_at > NOW()',
       [tokenHash]
     );
     if (!rows.length) return res.status(401).json({ success: false, error: 'Unauthorized' });
@@ -291,9 +307,10 @@ function setSessionCookie(req, res, clear = false) {
 // Login verify
 app.post('/admin/api/login', async (req, res) => {
   try {
+    await ensureAdminAuthSchema();
     const address = req.ip || req.socket.remoteAddress || 'unknown';
     const blocked = await query(
-      'SELECT blocked_until FROM admin_login_attempts WHERE remote_address = $1 AND blocked_until > NOW()',
+      'SELECT blocked_until FROM public.admin_login_attempts WHERE remote_address = $1 AND blocked_until > NOW()',
       [address]
     );
     if (blocked.length) {
@@ -304,18 +321,18 @@ app.post('/admin/api/login', async (req, res) => {
     const { password } = req.body || {};
     if (typeof password !== 'string' || !(await bcrypt.compare(password, adminHash))) {
       await query(
-        `INSERT INTO admin_login_attempts (remote_address, failed_attempts, blocked_until, updated_at)
+        `INSERT INTO public.admin_login_attempts AS attempts (remote_address, failed_attempts, blocked_until, updated_at)
          VALUES ($1, 1, NULL, NOW())
          ON CONFLICT (remote_address) DO UPDATE SET
            failed_attempts = CASE
-             WHEN admin_login_attempts.blocked_until IS NOT NULL
-               AND admin_login_attempts.blocked_until <= NOW() THEN 1
-             ELSE admin_login_attempts.failed_attempts + 1
+             WHEN attempts.blocked_until IS NOT NULL
+               AND attempts.blocked_until <= NOW() THEN 1
+             ELSE attempts.failed_attempts + 1
            END,
            blocked_until = CASE
-             WHEN admin_login_attempts.blocked_until IS NOT NULL
-               AND admin_login_attempts.blocked_until <= NOW() THEN NULL
-             WHEN admin_login_attempts.failed_attempts + 1 >= 5 THEN NOW() + INTERVAL '15 minutes'
+             WHEN attempts.blocked_until IS NOT NULL
+               AND attempts.blocked_until <= NOW() THEN NULL
+             WHEN attempts.failed_attempts + 1 >= 5 THEN NOW() + INTERVAL '15 minutes'
              ELSE NULL
            END,
            updated_at = NOW()`,
@@ -324,12 +341,12 @@ app.post('/admin/api/login', async (req, res) => {
       return res.status(401).json({ success: false, error: 'Invalid password' });
     }
 
-    await query('DELETE FROM admin_login_attempts WHERE remote_address = $1', [address]);
-    await query('DELETE FROM admin_sessions WHERE expires_at <= NOW()');
+    await query('DELETE FROM public.admin_login_attempts WHERE remote_address = $1', [address]);
+    await query('DELETE FROM public.admin_sessions WHERE expires_at <= NOW()');
     const token = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     await query(
-      'INSERT INTO admin_sessions (token_hash, expires_at) VALUES ($1, NOW() + INTERVAL \'8 hours\')',
+      'INSERT INTO public.admin_sessions (token_hash, expires_at) VALUES ($1, NOW() + INTERVAL \'8 hours\')',
       [tokenHash]
     );
     req.sessionToken = token;
@@ -345,8 +362,9 @@ app.post('/admin/api/logout', async (req, res) => {
   try {
     const token = getCookie(req, 'vt_admin_session');
     if (token) {
+      await ensureAdminAuthSchema();
       const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-      await query('DELETE FROM admin_sessions WHERE token_hash = $1', [tokenHash]);
+      await query('DELETE FROM public.admin_sessions WHERE token_hash = $1', [tokenHash]);
     }
     setSessionCookie(req, res, true);
     res.json({ success: true });
