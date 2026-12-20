@@ -88,6 +88,21 @@ function sendPublicError(res, error) {
 async function initDb() {
   const sql = fs.readFileSync(path.join(__dirname, 'db', 'init.sql'), 'utf8');
   await pool.query(sql);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      token_hash CHAR(64) PRIMARY KEY,
+      expires_at TIMESTAMPTZ NOT NULL
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS admin_login_attempts (
+      remote_address VARCHAR(255) PRIMARY KEY,
+      failed_attempts INTEGER NOT NULL DEFAULT 0,
+      blocked_until TIMESTAMPTZ,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query('CREATE INDEX IF NOT EXISTS idx_admin_sessions_expiry ON admin_sessions(expires_at)');
   console.log('[DB] Schema initialized');
 
   const seed = fs.readFileSync(path.join(__dirname, 'db', 'seed.sql'), 'utf8');
