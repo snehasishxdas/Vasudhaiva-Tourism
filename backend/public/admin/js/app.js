@@ -200,10 +200,14 @@ async function loadSettings() {
 }
 function settingsRowHTML(s) {
   const isLogo = s.setting_key === 'logo_url';
+  const logoDefaults = ['/assets/logo.svg', '/frontend/assets/logo.svg'];
+  const settingValue = isLogo && logoDefaults.includes(s.setting_value)
+    ? '/assets/vasudhaiva-logo.png'
+    : s.setting_value || '';
   return `
     <div class="setting-row" data-key="${escapeHtml(s.setting_key)}">
       <div class="setting-key">${escapeHtml(s.setting_key)}<small>${escapeHtml(s.setting_key)}</small></div>
-      <input type="text" class="setting-input" value="${escapeHtml(s.setting_value || '')}">
+      <input type="text" class="setting-input" value="${escapeHtml(settingValue)}">
       ${isLogo ? '<label class="btn btn-outline btn-sm logo-upload">Upload logo<input type="file" class="logo-upload-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden></label>' : ''}
       <button class="btn save-setting btn-sm btn-primary">Save</button>
     </div>

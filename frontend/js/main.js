@@ -99,7 +99,10 @@ async function init() {
 
 function renderChrome() {
   const siteName = settings.site_name || 'Vasudhaiva Tourism';
-  const logoUrl = isSafeUrl(settings.logo_url) ? settings.logo_url : '/assets/vasudhaiva-logo.png';
+  const legacyLogoUrls = new Set(['/assets/logo.svg', '/frontend/assets/logo.svg']);
+  const logoUrl = isSafeUrl(settings.logo_url) && !legacyLogoUrls.has(settings.logo_url)
+    ? settings.logo_url
+    : '/assets/vasudhaiva-logo.png';
   const brandMarkup = `<img src="${escapeHtml(logoUrl)}" alt=""><span>${escapeHtml(siteName)}</span>`;
   $('#brandName').innerHTML = brandMarkup;
   $('#brandName').setAttribute('aria-label', siteName);
