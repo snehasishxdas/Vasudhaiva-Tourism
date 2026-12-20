@@ -400,9 +400,9 @@ async function openSectionModal(sec = null) {
   const mediaChoices = mediaOptions.length
     ? mediaOptions.map(media => `<option value="${escapeHtml(media.url)}">${escapeHtml(media.filename || media.url)}</option>`).join('')
     : '<option value="">No uploaded images</option>';
-  const types = ['hero','text','image','gallery','features','contact','cta'];
+  const types = ['hero','gallery','story','why','features','stats','process','reviews','contact','cta','text','image'];
   const typeChips = types.map(t => `<div class="type-chip ${(sec&&sec.section_type===t)||(!sec&&t==='text')?'selected':''}" data-type="${t}">${escapeHtml(t)}</div>`).join('');
-  const contentHtml = `<textarea id="smContent" rows="6" class="full" placeholder="Write plain text or one item per line">${escapeHtml(sec && sec.section_type!=='image' ? sec.content : '')}</textarea>`;
+  const contentHtml = `<textarea id="smContent" rows="10" class="full" placeholder="Write copy or edit the structured JSON records">${escapeHtml(sec && sec.section_type!=='image' ? sec.content : '')}</textarea>`;
   const content = `
     <div class="modal-header"><h3>${isEdit ? 'Edit Section' : 'Add Section'}</h3></div>
     <div class="modal-body">
@@ -416,9 +416,9 @@ async function openSectionModal(sec = null) {
       <div class="form-group">
         <label for="smContent">Content</label>
         ${contentHtml}
-        <div class="modal-hint">Gallery rows: title | description | image URL. Feature rows: title | description. Text sections support plain text and line breaks.</div>
+        <div class="modal-hint">Use plain text for story copy. Gallery JSON records support title, text, image, category, badge, altitude, coordinates, duration, price and details. Reviews use author, initials, trip, text, category and rating. Features, stats and process sections use JSON records with title and text. Changes are saved to the database and appear on the website.</div>
       </div>
-      <div class="form-group" id="mediaUrlGroup" style="${sec&&['hero','image'].includes(sec.section_type)?'':'display:none'}">
+      <div class="form-group" id="mediaUrlGroup" style="${sec&&['hero','image','story','why','cta'].includes(sec.section_type)?'':'display:none'}">
         <label>Image URL</label>
         <input type="text" id="smMediaUrl" value="${escapeHtml(sec ? sec.media_url : '')}" placeholder="/uploads/xxx.jpg">
         <select id="smMediaSelect" aria-label="Choose an uploaded image">
@@ -467,7 +467,7 @@ async function openSectionModal(sec = null) {
         document.querySelectorAll('.type-chip').forEach(c => c.classList.remove('selected'));
         chip.classList.add('selected');
         document.getElementById('smType').value = chip.getAttribute('data-type');
-        const hasImage = ['hero', 'image'].includes(chip.getAttribute('data-type'));
+        const hasImage = ['hero', 'image', 'story', 'why', 'cta'].includes(chip.getAttribute('data-type'));
         document.getElementById('mediaUrlGroup').style.display = hasImage ? '' : 'none';
       });
     });

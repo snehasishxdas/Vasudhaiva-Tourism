@@ -14,7 +14,9 @@ A database-driven travel website with a public frontend, Express API, and passwo
 2. From the project root, run `npm install` once, then `npm start`.
 3. Visit `http://localhost:3000/`. Open the admin login with the small lock at the lower-right, or go to `http://localhost:3000/admin/`.
 
-The server applies the idempotent schema and starter-content migration at startup. Existing records are preserved; starter content is added only once. If Neon is unavailable or configuration is missing, the server exits instead of serving a fake database-backed site.
+The server applies the schema and idempotent content migrations at startup. The expedition redesign migration replaces sections and navigation for Home, Destinations, Why Us, Our Story, About Us, and Contact once; subsequent admin edits are preserved. Other site settings, enquiries, and media are left intact. If Neon is unavailable, the server can still serve the homepage with offline starter content, but saved CMS content and admin features require the database.
+
+Use the Admin Panel's **Pages**, **Sections**, **Media Library**, and **Navbar Menu** tools to manage the redesigned site. Structured gallery, review, feature, statistics, and journey-step content is edited as JSON in each section's Content field; story and contact copy can be edited as plain text.
 
 ## Deploy to Vercel
 

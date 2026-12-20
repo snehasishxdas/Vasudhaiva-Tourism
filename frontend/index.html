@@ -172,8 +172,8 @@ body.rec #cur.down{width:62px;height:62px;margin:-31px 0 0 -31px;border-width:7p
 .slides{position:absolute;inset:0;will-change:transform}
 .slide{position:absolute;inset:0;overflow:hidden}
 .slide .ph{position:absolute;inset:-3%;background-size:cover;background-position:center 60%;transform:scale(1.04);will-change:transform}
-.slide .tint{position:absolute;inset:0;background:linear-gradient(180deg,rgba(84,64,74,.42) 0%,rgba(84,64,74,.08) 26%,rgba(0,0,0,0) 46%)}
-.slide .ttl{position:absolute;left:2.6vw;top:calc(74px + 3.2vh);font-weight:700;line-height:.9;letter-spacing:.005em;text-transform:uppercase;white-space:nowrap;color:#fff;pointer-events:none}
+.slide .tint{position:absolute;inset:0;background:linear-gradient(90deg,rgba(12,18,24,.42) 0%,rgba(12,18,24,.14) 48%,rgba(12,18,24,.18) 100%),linear-gradient(180deg,rgba(12,18,24,.24) 0%,rgba(12,18,24,.02) 48%,rgba(12,18,24,.28) 100%)}
+.slide .ttl{position:absolute;left:clamp(24px,8.2vw,148px);top:calc(74px + 12vh);font-weight:700;line-height:.9;letter-spacing:.005em;text-transform:uppercase;white-space:nowrap;color:#fff;pointer-events:none}
 .slide[data-i="0"] .ttl{font-size:8.25vw}
 .slide[data-i="1"] .ttl{font-size:8.25vw}
 .slide[data-i="2"] .ttl{font-size:9.6vw;left:7vw;top:calc(74px + 5vh);line-height:.95}
@@ -191,7 +191,7 @@ body.rec #cur.down{width:62px;height:62px;margin:-31px 0 0 -31px;border-width:7p
 .fade{position:absolute;left:0;right:0;bottom:0;height:46%;z-index:8;pointer-events:none;background:linear-gradient(180deg,rgba(247,217,198,0) 0%,rgba(247,217,198,.45) 45%,rgba(247,217,198,.92) 82%,var(--peach) 100%)}
 
 /* right rail: thumbnails on rings */
-.rail{position:absolute;inset:0;z-index:20;pointer-events:none}
+.rail{position:absolute;inset:0;z-index:20;pointer-events:none;display:none}
 .ring{position:absolute;border-radius:50%;border:1.6px solid rgba(255,255,255,.5);pointer-events:none;transition:top .9s var(--ease),left .9s var(--ease),width .9s var(--ease),height .9s var(--ease),opacity .6s}
 .thumb{position:absolute;border-radius:50%;border:3px solid rgba(255,255,255,.92);background-size:cover;background-position:center;pointer-events:auto;box-shadow:0 10px 26px rgba(60,30,30,.28);transition:top .9s var(--ease),left .9s var(--ease),width .9s var(--ease),height .9s var(--ease),transform .5s var(--out),box-shadow .4s}
 .thumb:hover{transform:scale(1.07);box-shadow:0 14px 34px rgba(60,30,30,.38)}
@@ -205,17 +205,23 @@ body.rec #cur.down{width:62px;height:62px;margin:-31px 0 0 -31px;border-width:7p
 .cap h3{font-weight:300;font-size:clamp(26px,2.75vw,40px);line-height:1.05;letter-spacing:-.005em;white-space:nowrap;text-shadow:0 2px 18px rgba(80,40,40,.25)}
 .cap p{max-width:250px;font-size:clamp(12px,1vw,14.5px);font-weight:400;line-height:1.38;margin-top:12px;opacity:.88}
 
-/* search bar */
-.search{position:absolute;left:50%;bottom:calc(20vh + 2px);transform:translateX(-50%);width:min(900px,calc(100% - 40px));height:90px;z-index:30;background:rgba(255,255,255,.93);border-radius:26px;display:flex;align-items:center;padding:0 22px 0 14px;box-shadow:0 18px 60px rgba(120,70,60,.16)}
-.fld{position:relative;flex:1;height:72px;border-radius:14px;display:flex;align-items:center;gap:14px;padding:0 22px;transition:background .35s,box-shadow .35s;text-align:left}
-.fld:hover,.fld.act{background:#fff;box-shadow:0 8px 24px rgba(120,80,70,.14)}
-.fld svg{width:16px;height:16px;stroke:#8f8589;fill:none;stroke-width:1.6;align-self:flex-start;margin-top:21px}
-.fld b{display:block;font-weight:500;font-size:21px;letter-spacing:.005em}
-.fld small{display:block;font-size:13px;color:#8a7f83;margin-top:3px;white-space:nowrap}
-.fld:first-child{flex:1.35}
-.send{width:40px;height:40px;border-radius:11px;background:#0d0d0f;display:grid;place-items:center;flex:none;margin-left:6px;transition:transform .35s var(--out)}
-.send:hover{transform:scale(1.1) rotate(-8deg)}
-.send svg{width:17px;height:17px;fill:#fff}
+/* trip planner */
+.search{position:absolute;right:clamp(24px,7vw,112px);top:50%;transform:translateY(-50%);width:min(400px,calc(100% - 48px));height:auto;z-index:30;background:rgba(25,39,53,.94);border:1px solid rgba(255,255,255,.06);border-radius:26px;display:grid;grid-template-columns:1fr 1fr;align-items:center;padding:28px 24px 22px;color:#fff;box-shadow:0 24px 70px rgba(7,18,29,.34);backdrop-filter:blur(12px)}
+.planner-head{grid-column:1/-1;margin-bottom:18px}
+.planner-kicker{display:block;color:#f7a91f;font-size:11px;line-height:1;font-weight:800;letter-spacing:.24em;text-transform:uppercase;margin-bottom:12px}
+.planner-head h2{font-family:'Urbanist',system-ui,sans-serif;font-size:23px;line-height:1.15;font-weight:500;letter-spacing:-.02em}
+.planner-head p{font-size:13.5px;line-height:1.55;color:rgba(255,255,255,.7);margin-top:8px}
+.planner-tags{grid-column:1/-1;display:flex;gap:8px;margin:0 0 14px}
+.planner-tags span{font-size:10.5px;color:rgba(255,255,255,.78);background:rgba(255,255,255,.07);border-radius:999px;padding:7px 10px}
+.fld{position:relative;flex:none;height:68px;border:1px solid rgba(255,255,255,.08);border-radius:12px;display:flex;align-items:center;gap:10px;padding:0 14px;transition:background .35s,border-color .35s;text-align:left;min-width:0;margin:4px}
+.fld:hover,.fld.act{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16);box-shadow:none}
+.fld svg{width:15px;height:15px;stroke:#f7a91f;fill:none;stroke-width:1.7;align-self:flex-start;margin-top:15px}
+.fld b{display:block;font-weight:500;font-size:14px;letter-spacing:.005em;white-space:nowrap}
+.fld small{display:block;font-size:10.5px;color:rgba(255,255,255,.58);margin-top:3px;white-space:nowrap}
+.fld:first-of-type{grid-column:1/-1}
+.send{grid-column:1/-1;width:calc(100% - 8px);height:46px;border-radius:11px;background:#f39419;display:grid;place-items:center;flex:none;margin:10px 4px 0;color:#111;transition:transform .35s var(--out),background .35s}
+.send:hover{transform:scale(1.015);background:#ffa91e}
+.send svg{width:17px;height:17px;fill:#111}
 .pop{position:absolute;top:calc(100% + 12px);left:0;background:#fff;border-radius:18px;box-shadow:0 24px 60px rgba(90,50,40,.2);padding:18px;z-index:40;opacity:0;transform:translateY(-8px) scale(.98);pointer-events:none;transition:opacity .3s,transform .4s var(--out);min-width:280px}
 .pop.open{opacity:1;transform:none;pointer-events:auto}
 .cal h4{display:flex;justify-content:space-between;align-items:center;font-weight:600;font-size:15px;margin-bottom:10px}
@@ -320,7 +326,7 @@ body.rec #cur.down{width:62px;height:62px;margin:-31px 0 0 -31px;border-width:7p
 .intro .ttl .w>span{transform:translateY(105%)}
 .intro .thumb{transform:scale(0)}
 .intro .ring{opacity:0}
-.intro .search{opacity:0;transform:translate(-50%,30px)}
+.intro .search{opacity:0;transform:translateY(calc(-50% + 30px))}
 .search{transition:opacity .9s,transform 1s var(--out)}
 
 /* responsive */
@@ -330,19 +336,27 @@ body.rec #cur.down{width:62px;height:62px;margin:-31px 0 0 -31px;border-width:7p
   .grid{grid-template-columns:repeat(2,1fr)}
   .dgrid{grid-template-columns:1fr}
   .cap .tx{max-width:180px}
+  .search{right:24px;width:370px}
 }
 @media (max-width:640px){
   .nav{padding:0 16px}.vsep,.vis{display:none}
   .brand{gap:8px;font-size:clamp(16px,5vw,20px)}
   .brand img{width:36px;height:36px}
   .links{max-width:46vw;gap:14px;font-size:12px}
-  .slide[data-i="0"] .ttl,.slide[data-i="1"] .ttl{font-size:13vw;white-space:normal;width:80vw}
+  .slide[data-i="0"] .ttl,.slide[data-i="1"] .ttl{font-size:13vw;white-space:normal;width:80vw;left:20px;top:112px}
   .slide[data-i="2"] .ttl{font-size:14vw;left:5vw}
   .cap{display:none!important}.conn{display:none}
-  .search{flex-wrap:wrap;height:auto;padding:10px;bottom:16vh;border-radius:20px}
-  .fld{flex:1 1 45%!important;height:60px;padding:0 10px}
-  .fld b{font-size:16px}.fld small{font-size:11px}
-  .send{margin:6px auto 4px;width:100%;}
+  .search{left:16px;right:16px;top:auto;bottom:22px;width:auto;transform:none;padding:18px 14px 14px;border-radius:20px}
+  .intro .search{transform:translateY(30px)}
+  .planner-head{margin-bottom:10px}
+  .planner-kicker{font-size:9px;margin-bottom:8px}
+  .planner-head h2{font-size:19px}
+  .planner-head p{font-size:12px;line-height:1.4}
+  .planner-tags{margin-bottom:8px}
+  .planner-tags span{font-size:9px;padding:5px 7px}
+  .fld{height:56px;padding:0 9px;margin:3px}
+  .fld b{font-size:12px}.fld small{font-size:9.5px}
+  .send{height:40px;margin-top:6px}
   .stays{margin-top:-8vh}
 }
 .hide{display:none!important}
@@ -369,62 +383,29 @@ body.rec #cur.down{width:62px;height:62px;margin:-31px 0 0 -31px;border-width:7p
 .destination-option:hover{background:#f7e3d6}
 @media(max-width:640px){.site-footer{padding:28px 20px}.extra-sections{padding:10px 20px 60px}.contact-form{grid-template-columns:1fr}}
 </style>
+<link rel="stylesheet" href="/assets/site.css">
 </head>
-<body>
-<div id="cur"></div>
-
-<header class="nav" id="nav">
-  <a class="brand" href="/" id="brandName">Vasudhaiva Tourism</a>
-  <div class="vsep"></div>
-  <button class="vis" type="button" id="navDestination">Discover <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" stroke="currentColor" fill="none" stroke-width="1.3"/></svg></button>
-  <nav class="links" id="navLinks"></nav>
-</header>
-
-<section class="hero intro" id="hero">
-  <div class="slides" id="slides"></div>
-  <div class="mist" id="mist"></div>
-  <div class="topcloud" id="topcloud"></div>
-  <div class="clouds" id="clouds"><div class="c2"></div><div class="c1"></div></div>
-  <div class="fade"></div>
-  <div class="rail" id="rail">
-    <div class="ring" id="r1"></div><div class="ring" id="r2"></div>
-    <div class="conn" id="conn"></div>
-    <div class="cap" id="cap"><div class="bar"></div><div class="tx"><h3></h3><p></p></div></div>
-  </div>
-  <div class="search" id="search">
-    <button class="fld" data-p="dest"><svg viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg><span><b id="destinationLabel">Explore India</b><small>Choose a destination</small></span>
-      <div class="pop" id="pDest"></div></button>
-    <button class="fld act" data-p="in"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span><b>Check in</b><small id="ciL">Add date</small></span></button>
-    <button class="fld" data-p="out"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span><b>Check out</b><small id="coL">Add date</small></span></button>
-    <button class="fld" data-p="gst"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 19c.8-3.3 3.2-5 6-5s5.2 1.7 6 5"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14c2.6 0 4.4 1.5 5 4"/></svg><span><b>Visitors</b><small id="gL">Add guests</small></span></button>
-    <button class="send" id="send"><svg viewBox="0 0 24 24"><path d="M3 4l18 8-18 8 3.2-8L3 4zm3.2 8H13"/></svg></button>
-    <div class="pop cal" id="pCal" style="left:24%"></div>
-    <div class="pop" id="pGst" style="left:auto;right:40px">
-      <div class="gst"><span>Adults<small>Ages 13+</small></span><div class="step"><button data-g="a" data-d="-1">−</button><b id="ga">2</b><button data-g="a" data-d="1">+</button></div></div>
-      <div class="gst"><span>Children<small>Ages 2–12</small></span><div class="step"><button data-g="c" data-d="-1">−</button><b id="gc">0</b><button data-g="c" data-d="1">+</button></div></div>
-    </div>
-  </div>
-</section>
-
-<section class="stays" id="stays">
-  <div class="sh"><h2 id="galleryTitle">Explore the journey</h2><button class="see" id="seeAll">See All</button></div>
-  <div class="grid" id="g1"></div>
-  <div class="grid row2" id="g2"></div>
-</section>
-
-<div class="extra-sections" id="extraSections"></div>
-<div id="detail"><div class="dband"></div><div class="dwrap" id="dwrap"></div></div>
-<div id="fly"></div>
-
-<footer class="site-footer">
-  <div><a class="footer-brand" href="/" id="footerBrand">Vasudhaiva Tourism</a><p id="footerStatement"></p></div>
-  <ul id="footerLinks"></ul>
-  <div id="footerContact"></div>
-</footer>
-<a class="admin-lock" href="/admin/" aria-label="Admin login" title="Admin login">
-  <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-</a>
-
-<script src="/js/main.js" defer></script>
+<body class="expedition-site">
+  <header class="site-nav" id="siteNav">
+    <a class="site-brand" href="/" id="brandName" aria-label="Vasudhaiva Tourism home"></a>
+    <nav class="site-menu" id="navLinks" aria-label="Main navigation"></nav>
+    <a class="site-phone" id="headerPhone"></a>
+    <a class="site-button site-button-orange nav-cta" href="/contact">Plan an odyssey <span>↗</span></a>
+    <button class="menu-toggle" id="menuToggle" type="button" aria-label="Open menu" aria-expanded="false">
+      <span></span><span></span>
+    </button>
+  </header>
+  <main id="pageContent" tabindex="-1"></main>
+  <footer class="site-footer">
+    <a class="site-brand footer-brand" href="/" id="footerBrand"></a>
+    <p id="footerStatement"></p>
+    <nav id="footerLinks" aria-label="Footer navigation"></nav>
+    <div id="footerContact"></div>
+    <span class="footer-copy">© <span id="footerYear"></span> Vasudhaiva Tourism · The world is one family.</span>
+  </footer>
+  <a class="admin-lock" href="/admin/" aria-label="Admin login" title="Admin login">
+    <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+  </a>
+  <script src="/js/main.js" defer></script>
 </body>
 </html>

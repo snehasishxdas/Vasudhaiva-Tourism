@@ -17,6 +17,51 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 let dbInitialization;
+let dbAvailable = false;
+
+const fallbackSettings = {
+  site_name: 'Vasudhaiva Tourism',
+  site_tagline: 'Meaningful journeys. A world of connection.',
+  logo_url: '/assets/vasudhaiva-logo.png',
+  footer_statement: 'Thoughtfully designed journeys across India and beyond, shaped around the people, places and moments you will remember.',
+  contact_email: '',
+  contact_phone: '',
+  address: '',
+};
+
+const fallbackNavbar = [
+  { id: 1, label: 'Home', url: '/', is_visible: true, sort_order: 1 },
+  { id: 2, label: 'Destinations', url: '/destinations', is_visible: true, sort_order: 2 },
+  { id: 3, label: 'Our Story', url: '/about', is_visible: true, sort_order: 3 },
+  { id: 4, label: 'Contact', url: '/contact', is_visible: true, sort_order: 4 },
+];
+
+const fallbackPages = {
+  home: {
+    id: 0,
+    slug: 'home',
+    title: 'Home',
+    is_visible: true,
+    sections: [
+      {
+        section_type: 'hero',
+        title: 'Travel deeper. Feel more.',
+        content: 'Thoughtfully designed journeys across India and beyond, shaped around the people, places and moments you will remember.',
+        media_url: 'https://images.unsplash.com/photo-1524492412937-b28074a5d7da?auto=format&fit=crop&w=2000&q=85',
+        is_visible: true,
+        sort_order: 1,
+      },
+      {
+        section_type: 'gallery',
+        title: 'Journeys worth taking',
+        content: 'Kerala Backwaters|Glide past palm-fringed villages and still waters on a slow, restorative escape.|https://images.unsplash.com/photo-1602216056096-3b40cc0c9944?auto=format&fit=crop&w=1000&q=85\nRajasthan Heritage|Explore rose-coloured cities, desert forts and the artistry of Rajasthan.|https://images.unsplash.com/photo-1477587458883-47145ed94245?auto=format&fit=crop&w=1000&q=85\nHimalayan Trails|Find fresh perspective among mountain paths, quiet monasteries and alpine air.|https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=1000&q=85\nCoastal Goa|Balance heritage lanes, uncrowded shores and the easy rhythm of the Konkan coast.|https://images.unsplash.com/photo-1512343879784-a960bf40e7f2?auto=format&fit=crop&w=1000&q=85',
+        media_url: '',
+        is_visible: true,
+        sort_order: 2,
+      },
+    ],
+  },
+};
 
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL must be configured.');
 if (!process.env.ADMIN_PASSWORD) throw new Error('ADMIN_PASSWORD must be configured.');
@@ -152,6 +197,20 @@ async function initDb() {
         [logoMigrationName]
       );
     }
+    const designMigrationName = 'vasudhaiva-expedition-design-v1';
+    const designMigration = await client.query(
+      'SELECT 1 FROM app_migrations WHERE migration_name = $1',
+      [designMigrationName]
+    );
+    if (designMigration.rowCount === 0) {
+      const designSql = fs.readFileSync(path.join(__dirname, 'db', 'redesign.sql'), 'utf8');
+      await client.query(designSql);
+      await client.query(
+        'INSERT INTO app_migrations (migration_name) VALUES ($1)',
+        [designMigrationName]
+      );
+      console.log('[DB] Expedition site redesign content is ready');
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -183,6 +242,7 @@ app.get('/api/settings', async (_req, res) => {
     for (const r of rows) settings[r.setting_key] = r.setting_value;
     res.json({ success: true, settings });
   } catch (e) {
+    if (!dbAvailable) return res.json({ success: true, settings: fallbackSettings });
     sendPublicError(res, e);
   }
 });
@@ -214,6 +274,7 @@ app.get('/api/navbar', async (_req, res) => {
     );
     res.json({ success: true, items: rows });
   } catch (e) {
+    if (!dbAvailable) return res.json({ success: true, items: fallbackNavbar });
     sendPublicError(res, e);
   }
 });
@@ -226,6 +287,7 @@ app.get('/api/pages', async (_req, res) => {
     );
     res.json({ success: true, pages: rows });
   } catch (e) {
+    if (!dbAvailable) return res.json({ success: true, pages: Object.values(fallbackPages) });
     sendPublicError(res, e);
   }
 });
@@ -243,6 +305,9 @@ app.get('/api/pages/:slug', async (req, res) => {
     page.sections = sections;
     res.json({ success: true, page });
   } catch (e) {
+    if (!dbAvailable && fallbackPages[req.params.slug]) {
+      return res.json({ success: true, page: fallbackPages[req.params.slug] });
+    }
     sendPublicError(res, e);
   }
 });
@@ -541,7 +606,10 @@ app.delete('/admin/api/pages/:id', requireAdmin, async (req, res) => {
 });
 
 // ----- Sections -----
-const SECTION_TYPES = new Set(['hero', 'text', 'image', 'gallery', 'features', 'contact', 'cta']);
+const SECTION_TYPES = new Set([
+  'hero', 'text', 'image', 'gallery', 'features', 'contact', 'cta',
+  'story', 'stats', 'process', 'reviews', 'why',
+]);
 
 function validSectionInput(body) {
   if (!body || typeof body !== 'object') return null;
@@ -849,21 +917,20 @@ const invokedFile = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1]
 if (invokedFile === import.meta.url) {
   try {
     await initializeBackend();
-    app.listen(PORT, () => {
-      console.log(`\n==========================================`);
-      console.log(`  Vasudhaiva Tourism Backend running`);
-      console.log(`  Frontend : http://localhost:${PORT}/`);
-      console.log(`  Admin    : http://localhost:${PORT}/admin`);
-      console.log(`  Admin API: http://localhost:${PORT}/admin/api`);
-      console.log(`  Public API: http://localhost:${PORT}/api`);
-      console.log(`  Neon DB  : Connected`);
-      console.log(`==========================================\n`);
-    });
+    dbAvailable = true;
   } catch (error) {
     console.error('[DB] Failed to initialize the live database:', error.message);
-    await pool.end();
-    process.exitCode = 1;
+    console.error('[DB] Starting the frontend in offline fallback mode.');
   }
+  app.listen(PORT, () => {
+    console.log(`\n==========================================`);
+    console.log(`  Vasudhaiva Tourism Server running`);
+    console.log(`  Frontend : http://localhost:${PORT}/`);
+    console.log(`  Admin    : http://localhost:${PORT}/admin`);
+    console.log(`  Public API: http://localhost:${PORT}/api`);
+    console.log(`  Neon DB  : ${dbAvailable ? 'Connected' : 'Offline fallback active'}`);
+    console.log(`==========================================\n`);
+  });
 }
 
 export default app;
