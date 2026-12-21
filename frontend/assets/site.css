@@ -60,19 +60,16 @@ body.expedition-site {
 }
 .brand-copy { display: grid; gap: 3px; }
 .brand-copy strong {
-  font: 800 17px/1 var(--display);
+  font: 800 17px/1 Georgia, "Times New Roman", serif;
   letter-spacing: .035em;
   white-space: nowrap;
 }
 .brand-registered { margin-left:2px; font-size:.45em; font-weight:700; line-height:0; letter-spacing:0; vertical-align:super; }
+.brand-name-tourism { display:none; }
 .brand-copy small {
   color: #9da7b4;
   font: 700 8px/1 Urbanist, sans-serif;
   letter-spacing: .36em;
-}
-@media (min-width:1181px) {
-  .brand-copy strong { font-family: Georgia, "Times New Roman", serif; }
-  .brand-name-tourism { display:none; }
 }
 .site-menu {
   margin: 0 auto;
