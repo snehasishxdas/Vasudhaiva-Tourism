@@ -82,10 +82,10 @@ body.expedition-site {
   backdrop-filter: blur(14px);
 }
 .site-menu a {
-  padding: 10px clamp(8px,1vw,15px);
+  padding: 11px clamp(9px,1vw,16px);
   border-radius: 999px;
   color: #c4cbd4;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: .11em;
   text-transform: uppercase;
@@ -93,6 +93,8 @@ body.expedition-site {
   transition: color .2s, background .2s;
 }
 .site-menu a span { color: var(--orange); font: 700 8px/1 monospace; margin-right: 5px; }
+.site-menu a[data-member-portal] { padding-inline:11px; color:#d5dce4; font-size:10px; }
+.site-menu a[data-member-portal] span { font-size:9px; }
 .site-menu a:hover, .site-menu a[aria-current="page"] { color: #fff; background: rgba(255,255,255,.1); }
 .site-phone {
   color: #9da9b8;
@@ -167,6 +169,35 @@ body.expedition-site {
   line-height: 1.65;
 }
 .hero-actions { display: flex; gap: 13px; flex-wrap: wrap; margin-top: 34px; }
+.hero-copy > .social-links { margin-top: 24px; }
+.social-links { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.social-links > strong { flex-basis: 100%; color: #aab5c2; font-size: 11px; }
+.social-link-list { display: flex; flex-wrap: wrap; gap: 9px; }
+.social-link {
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: #243348;
+  transition: filter .2s, transform .2s;
+}
+.social-link:hover { filter: brightness(.9); transform: translateY(-2px); }
+.social-link:focus-visible { outline:2px solid #fff; outline-offset:3px; }
+.social-link > span { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
+.social-link svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.social-instagram { background:linear-gradient(135deg,#7f37c8,#e1306c 56%,#f77737); }
+.social-facebook { background:#1877f2; }
+.social-whatsapp { background:#25d366; }
+.social-email { background:#dc4b3e; }
+.social-phone { background:#1677d2; }
 .hero-stats {
   position: absolute;
   z-index: 2;
@@ -354,6 +385,50 @@ body.expedition-site {
 .review-dots { display:flex; gap:7px; }
 .review-dots button { width:7px; height:7px; padding:0; border:0; background:#536072; }
 .review-dots button.active { width:22px; border-radius:99px; background:var(--orange); }
+.review-page { padding-top:clamp(110px,14vw,170px); }
+.review-page-header { max-width:860px; margin:0 auto 42px; text-align:center; }
+.review-page-header h1 { margin:12px 0; font:400 clamp(42px,7vw,80px)/.92 var(--display); text-transform:uppercase; }
+.review-page-header > p:not(.section-kicker) { color:var(--muted); font-size:14px; }
+.review-average { width:fit-content; min-width:210px; margin:28px auto 0; padding:16px 26px; display:grid; justify-items:center; gap:5px; border:1px solid var(--line); border-radius:18px; background:var(--panel); }
+.review-average strong { color:var(--orange); font:400 56px/.9 var(--display); }
+.review-average > span, .review-average small { color:#9da9b8; font-size:10px; }
+.review-average-stars { position:relative; color:#465161; font-size:20px; letter-spacing:.12em; line-height:1; }
+.review-average-stars span:first-child { position:absolute; inset:0 auto auto 0; overflow:hidden; color:var(--orange); white-space:nowrap; }
+.review-traveller-gallery { max-width:1180px; margin:0 auto 34px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:13px; }
+.review-traveller-gallery figure { position:relative; min-width:0; height:clamp(165px,20vw,250px); margin:0; overflow:hidden; border:1px solid var(--line); border-radius:17px; background:var(--panel); }
+.review-traveller-gallery img { width:100%; height:100%; object-fit:cover; transition:transform .35s ease; }
+.review-traveller-gallery figure:hover img { transform:scale(1.04); }
+.review-traveller-gallery figcaption { position:absolute; inset:auto 0 0; padding:24px 16px 13px; color:#fff; font-size:12px; font-weight:700; background:linear-gradient(transparent,rgba(5,9,14,.82)); }
+.public-review-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }
+.public-review-card { min-width:0; min-height:250px; padding:22px; display:flex; flex-direction:column; border:1px solid var(--line); border-radius:17px; background:linear-gradient(145deg,rgba(24,33,46,.76),rgba(12,18,27,.88)); }
+.public-review-card blockquote { margin:15px 0 22px; color:#f0f3f6; font:400 18px/1.3 var(--display); }
+.public-review-meta { margin-top:auto; display:grid; gap:5px; }
+.public-review-meta strong { color:#f5f6f8; font-size:12px; }
+.public-review-meta span, .public-review-meta small { color:#94a1b1; font-size:10px; }
+.review-empty { grid-column:1/-1; color:var(--muted); text-align:center; padding:40px 10px; }
+.review-form-section { margin:70px auto 0; max-width:1100px; padding:clamp(20px,4vw,36px); display:grid; grid-template-columns:.8fr 1.2fr; gap:36px; border:1px solid var(--line); border-radius:20px; background:var(--panel); }
+.review-form-section h2 { margin:12px 0; font:400 clamp(32px,4vw,48px)/.98 var(--display); text-transform:uppercase; }
+.review-form-section > div > p:last-child { color:var(--muted); font-size:12px; line-height:1.7; }
+.review-form { min-width:0; display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.review-form > * { min-width:0; }
+.review-form label { display:grid; gap:6px; color:#c6d0dc; font-size:11px; font-weight:700; }
+.review-form label span { color:#8190a2; font-weight:400; }
+.review-form input:not([type=radio]), .review-form textarea { width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:10px; outline:0; color:#f3f5f8; background:#080c12; font:400 12px/1.5 Urbanist, sans-serif; }
+.review-form input:focus, .review-form textarea:focus { border-color:var(--orange); }
+.review-form .full { grid-column:1/-1; }
+.rating-field { margin:0; padding:0; display:flex; align-items:center; gap:8px; border:0; }
+.rating-field legend { margin-bottom:8px; color:#c6d0dc; font-size:11px; font-weight:700; }
+.rating-field label { display:block; cursor:pointer; }
+.rating-field input { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); }
+.rating-field label span { display:block; padding:6px 9px; border:1px solid var(--line); border-radius:9px; color:#758295; font-size:13px; letter-spacing:.04em; }
+.rating-field input:checked + span, .rating-field input:focus-visible + span { border-color:var(--orange); color:var(--orange); }
+.review-form button { grid-column:1/-1; justify-self:start; }
+#reviewMsg { grid-column:1/-1; min-height:20px; color:#fff; font-size:11px; }
+.review-form button:disabled { opacity:.65; }
+.blog-coming-copy { max-width:900px; margin:0 auto; padding:clamp(24px,5vw,56px); border:1px solid var(--line); border-radius:20px; background:linear-gradient(145deg,rgba(24,33,46,.76),rgba(12,18,27,.88)); }
+.blog-coming-copy h2 { margin:12px 0 18px; font:400 clamp(34px,5vw,58px)/.98 var(--display); text-transform:uppercase; }
+.blog-coming-copy > p:not(.section-kicker) { color:#b6c2d0; font-size:15px; line-height:1.75; }
+.blog-coming-copy .site-button { margin-top:12px; }
 
 .cta-panel {
   min-height:330px;
@@ -374,8 +449,8 @@ body.expedition-site {
 .contact-copy > p { max-width:440px; color:#aab5c2; font-size:13px; line-height:1.7; }
 .contact-cards { display:grid; gap:10px; margin-top:25px; }
 .contact-card { padding:15px 17px; border:1px solid var(--line); border-radius:13px; background:var(--panel); }
-.contact-card strong { display:block; font-size:12px; }
-.contact-card span { display:block; margin-top:5px; color:#93a1b1; font-size:10px; line-height:1.5; }
+.contact-card strong { display:block; color:#f3f5f8; font-size:13px; }
+.contact-card a, .contact-card span { display:block; margin-top:5px; color:#aab5c2; font-size:16px; font-weight:400; line-height:1.65; overflow-wrap:anywhere; }
 .contact-form {
   display:grid;
   grid-template-columns:1fr 1fr;
@@ -403,7 +478,8 @@ body.expedition-site {
 .contact-form input:focus, .contact-form select:focus, .contact-form textarea:focus { border-color:var(--orange); }
 .contact-form input::placeholder, .contact-form textarea::placeholder { color:#687689; }
 .contact-form button { grid-column:1/-1; justify-self:start; }
-#contactMsg { grid-column:1/-1; min-height:18px; color:#b8c5d2; font-size:11px; }
+#contactMsg { grid-column:1/-1; min-height:18px; color:#fff; font-size:11px; }
+.contact-form select option { color:#f3f5f8; background:#111823; }
 .contact-form button:disabled { opacity:.65; }
 
 .site-footer {
@@ -424,6 +500,9 @@ body.expedition-site {
 #footerLinks a { color:#a9b5c2; font-size:10px; }
 #footerLinks a:hover { color:var(--orange); }
 #footerContact { grid-column:2/4; justify-self:end; color:#8290a1; font-size:10px; text-align:right; }
+#footerSocial { grid-column:1/-1; justify-self:end; }
+#footerSocial .social-link { width:34px; min-width:34px; height:34px; min-height:34px; padding:0; }
+#footerSocial .social-links { justify-content:flex-end; }
 .footer-copy { position:absolute; bottom:17px; left:clamp(22px,5.2vw,82px); color:#617083; font:700 8px/1 monospace; letter-spacing:.08em; }
 .admin-lock {
   position:fixed;
@@ -451,7 +530,11 @@ body.expedition-site {
   .site-phone { display:none; }
   .expedition-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
-@media (min-width:761px) and (max-width:1050px) {
+@media (max-width:900px) {
+  .public-review-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .review-traveller-gallery { gap:10px; }
+}
+@media (min-width:761px) and (max-width:1180px) {
   .site-nav { gap:12px; padding-inline:20px; }
   .site-brand { min-width:0; }
   .site-menu {
@@ -482,6 +565,16 @@ body.expedition-site {
     background:rgba(9,14,21,.35);
   }
   .menu-toggle span { width:14px; height:1px; background:#fff; }
+}
+@media (min-width:1181px) and (max-width:1450px) {
+  .site-nav { gap:8px; padding-inline:20px; }
+  .site-brand { min-width:150px; gap:8px; }
+  .site-brand img { width:38px; height:38px; }
+  .site-menu { gap:1px; padding:5px; }
+  .site-menu a { padding:10px 8px; font-size:10px; letter-spacing:.07em; }
+  .site-menu a span { margin-right:3px; font-size:8px; }
+  .site-menu a[data-member-portal] { padding-inline:7px; font-size:9px; }
+  .nav-cta { min-height:40px; gap:7px; padding-inline:13px; font-size:9px; }
 }
 @media (max-width:760px) {
   .site-nav { min-height:70px; padding:12px 18px; justify-content:space-between; }
@@ -547,6 +640,8 @@ body.expedition-site {
   .site-footer > p { grid-column:1/-1; grid-row:2; }
   #footerLinks { grid-column:1/-1; justify-content:flex-start; }
   #footerContact { grid-column:1/-1; justify-self:start; text-align:left; }
+  #footerSocial { grid-column:1/-1; justify-self:start; }
+  .review-form-section { grid-template-columns:1fr; gap:24px; }
   .footer-copy { left:20px; }
 }
 @media (max-width:450px) {
@@ -564,6 +659,14 @@ body.expedition-site {
   .process-grid, .values-grid { grid-template-columns:1fr; }
   .process-card { min-height:150px; }
   .contact-form { grid-template-columns:1fr; }
+  .public-review-grid { grid-template-columns:1fr; }
+  .review-traveller-gallery { grid-template-columns:1fr; }
+  .public-review-card { min-height:210px; }
+  .review-page { padding-top:105px; }
+  .review-form { grid-template-columns:1fr; }
+  .review-form > label { grid-column:1; }
+  .rating-field { grid-column:1; gap:4px; }
+  .rating-field label span { padding-inline:4px; font-size:11px; }
   .contact-form label, .contact-form label.full { grid-column:1; }
   .review-place { display:none; }
 }

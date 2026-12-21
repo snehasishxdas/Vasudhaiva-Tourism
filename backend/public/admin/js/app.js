@@ -14,6 +14,14 @@ const loginError = document.getElementById('loginError');
 const loginBtn = document.getElementById('loginBtn');
 const logoutBtn = document.getElementById('logoutBtn');
 const sectionPageSelect = document.getElementById('sectionPageSelect');
+const SOCIAL_LINK_ORDER = ['instagram', 'facebook', 'whatsapp', 'email', 'phone'];
+const SOCIAL_LINK_LABELS = {
+  instagram: 'Instagram',
+  facebook: 'Facebook',
+  whatsapp: 'WhatsApp',
+  email: 'Email',
+  phone: 'Phone',
+};
 
 // ---------- Auth ----------
 async function login(password) {
@@ -127,14 +135,15 @@ function showSection(name) {
     case 'media': loadMedia(); break;
     case 'navbar': loadNavbar(); break;
     case 'contacts': loadContacts(); break;
+    case 'reviews': loadReviews(); break;
   }
 }
 function sectionTitle(n) {
-  const t = { dashboard:'Dashboard', settings:'Site Settings', pages:'Pages', sections:'Sections', media:'Media Library', navbar:'Navbar Menu', contacts:'Contact Messages' };
+  const t = { dashboard:'Dashboard', settings:'Site Settings', pages:'Pages', sections:'Sections', media:'Media Library', navbar:'Navbar Menu', contacts:'Contact Messages', reviews:'Traveller Reviews' };
   return t[n] || n;
 }
 function sectionSub(n) {
-  const t = { dashboard:'Full control over your Vasudhaiva Tourism website.', settings:'Edit site-wide values.', pages:'Manage every webpage.', sections:'Content blocks within each page.', media:'All website images.', navbar:'Menu items shown in the website header.', contacts:'All contact form submissions.' };
+  const t = { dashboard:'Full control over your Vasudhaiva Tourism website.', settings:'Edit site-wide values, contact details, social links and the departure season.', pages:'Manage every webpage.', sections:'Content blocks within each page.', media:'Browse and edit website images, grouped by the page and section using them.', navbar:'Menu items shown in the website header.', contacts:'All contact form submissions.', reviews:'Moderate traveller reviews before they appear publicly.' };
   return t[n] || '';
 }
 
@@ -147,7 +156,8 @@ async function loadStats() {
     document.getElementById('statSections').textContent = s.sections || 0;
     document.getElementById('statMedia').textContent = s.media || 0;
     document.getElementById('statContacts').textContent = s.unsolved_contacts || 0;
-    document.getElementById('stats').style.display = 'grid';
+    document.getElementById('statReviews').textContent = s.pending_reviews || 0;
+    document.getElementById('stats').hidden = false;
   } catch (e) { toast(e.message, true); }
 }
 
@@ -156,8 +166,10 @@ async function loadSettings() {
   try {
     const data = await api('/admin/api/settings');
     const list = document.getElementById('settingsList');
-    list.innerHTML = '';
+    const orderSetting = data.settings.find(setting => setting.setting_key === 'social_links_order');
+    list.innerHTML = socialLinksOrderHTML(orderSetting?.setting_value || '');
     for (const s of data.settings) {
+      if (['social_email_url', 'social_phone_url', 'social_links_order'].includes(s.setting_key)) continue;
       list.innerHTML += settingsRowHTML(s);
     }
     // wire save buttons
@@ -169,6 +181,8 @@ async function loadSettings() {
         saveSetting(key, input.value);
       });
     });
+    const socialOrderRow = list.querySelector('.social-link-order-row');
+    if (socialOrderRow) bindSocialLinkOrder(socialOrderRow);
     list.querySelectorAll('.logo-upload-input').forEach(input => {
       input.addEventListener('change', async () => {
         const file = input.files[0];
@@ -198,7 +212,70 @@ async function loadSettings() {
     });
   } catch (e) { toast(e.message, true); }
 }
+function normalizeSocialLinkOrder(value) {
+  const parsed = String(value || '').split(',').map(item => item.trim());
+  const unique = parsed.filter((item, index) =>
+    SOCIAL_LINK_ORDER.includes(item) && parsed.indexOf(item) === index
+  );
+  return [...unique, ...SOCIAL_LINK_ORDER.filter(item => !unique.includes(item))];
+}
+function socialLinksOrderHTML(value) {
+  const order = normalizeSocialLinkOrder(value);
+  return `
+    <div class="setting-row social-link-order-row" data-key="social_links_order">
+      <div class="setting-key">Social icon order<small>Use the arrows to choose the order shown on Home and Contact.</small></div>
+      <div class="social-order-list">${socialOrderItemsHTML(order)}</div>
+      <input type="hidden" class="setting-input" value="${order.join(',')}">
+      <button class="btn save-setting btn-sm btn-primary">Save order</button>
+    </div>
+  `;
+}
+function socialOrderItemsHTML(order) {
+  return order.map((item, index) => `
+    <div class="social-order-item">
+      <span>${SOCIAL_LINK_LABELS[item]}</span>
+      <div>
+        <button type="button" class="btn-icon social-order-move" data-index="${index}" data-direction="up" aria-label="Move ${SOCIAL_LINK_LABELS[item]} up" ${index === 0 ? 'disabled' : ''}>↑</button>
+        <button type="button" class="btn-icon social-order-move" data-index="${index}" data-direction="down" aria-label="Move ${SOCIAL_LINK_LABELS[item]} down" ${index === order.length - 1 ? 'disabled' : ''}>↓</button>
+      </div>
+    </div>
+  `).join('');
+}
+function bindSocialLinkOrder(row) {
+  row.querySelectorAll('.social-order-move').forEach(button => {
+    button.addEventListener('click', () => {
+      const input = row.querySelector('.setting-input');
+      const order = normalizeSocialLinkOrder(input.value);
+      const index = Number(button.dataset.index);
+      const target = button.dataset.direction === 'up' ? index - 1 : index + 1;
+      if (target < 0 || target >= order.length) return;
+      [order[index], order[target]] = [order[target], order[index]];
+      input.value = order.join(',');
+      row.querySelector('.social-order-list').innerHTML = socialOrderItemsHTML(order);
+      bindSocialLinkOrder(row);
+    });
+  });
+}
 function settingsRowHTML(s) {
+  const settingLabels = {
+    contact_phone: 'Call button number',
+    contact_phone_2: 'Additional phone number 2',
+    contact_phone_3: 'Additional phone number 3',
+    social_instagram_url: 'Instagram link',
+    social_facebook_url: 'Facebook link',
+    social_whatsapp_url: 'WhatsApp button link',
+    departure_season: 'Departure season',
+    contact_email: 'Email button recipient',
+    address: 'Business address',
+  };
+  const settingHints = {
+    contact_phone: 'Used by call buttons. Include country code, for example +91 8584071770.',
+    contact_email: 'Used by the email buttons and displayed contact details.',
+    social_instagram_url: 'Use an official instagram.com profile URL.',
+    social_facebook_url: 'Use an official facebook.com page URL.',
+    social_whatsapp_url: 'Use a wa.me link with the full country code, e.g. https://wa.me/919432110710.',
+    departure_season: 'Shown in the departure callout on the site.',
+  };
   const isLogo = s.setting_key === 'logo_url';
   const logoDefaults = ['/assets/logo.svg', '/frontend/assets/logo.svg'];
   const settingValue = isLogo && logoDefaults.includes(s.setting_value)
@@ -206,9 +283,9 @@ function settingsRowHTML(s) {
     : s.setting_value || '';
   return `
     <div class="setting-row" data-key="${escapeHtml(s.setting_key)}">
-      <div class="setting-key">${escapeHtml(s.setting_key)}<small>${escapeHtml(s.setting_key)}</small></div>
-      <input type="text" class="setting-input" value="${escapeHtml(settingValue)}">
-      ${isLogo ? '<label class="btn btn-outline btn-sm logo-upload">Upload logo<input type="file" class="logo-upload-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden></label>' : ''}
+      <div class="setting-key">${escapeHtml(settingLabels[s.setting_key] || s.setting_key)}<small>${escapeHtml(settingHints[s.setting_key] || s.setting_key)}</small></div>
+      <input type="text" class="setting-input" aria-label="${escapeHtml(settingLabels[s.setting_key] || s.setting_key)}" placeholder="${s.setting_key === 'departure_season' ? '2027 season' : s.setting_key === 'contact_phone' ? '+91 8584071770' : s.setting_key === 'contact_email' ? 'info@vasudhaivatourism.com' : s.setting_key.includes('social_') ? 'Paste the full link here' : ''}" value="${escapeHtml(settingValue)}">
+      ${isLogo ? '<label class="btn btn-outline btn-sm logo-upload">Upload logo<input type="file" class="logo-upload-input" accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden></label>' : ''}
       <button class="btn save-setting btn-sm btn-primary">Save</button>
     </div>
   `;
@@ -236,7 +313,7 @@ async function loadPages() {
       return;
     }
     let html = `<table><thead><tr>
-      <th class="t-px">#</th><th>Slug</th><th>Title</th><th>Navbar</th><th>Visible</th><th>Order</th><th class="t-actions">Actions</th>
+      <th class="t-px">#</th><th>Slug</th><th>Title</th><th>Navbar</th><th>Visible</th><th class="t-actions">Actions</th>
     </tr></thead><tbody>`;
     data.pages.forEach((p, i) => {
       html += `<tr>
@@ -245,7 +322,6 @@ async function loadPages() {
         <td>${escapeHtml(p.title)}</td>
         <td><span class="t-badge ${p.is_navbar?'t-badge-true':'t-badge-false'}">${p.is_navbar ? 'Yes' : 'No'}</span></td>
         <td><span class="t-badge ${p.is_visible?'t-badge-true':'t-badge-false'}">${p.is_visible ? 'Yes' : 'No'}</span></td>
-        <td>${p.navbar_order}</td>
         <td class="t-actions">
           <button class="btn-icon edit" title="Edit" data-edit-page="${p.id}">✎</button>
           <button class="btn-icon del" title="Delete" data-delete-page="${p.id}">🗑</button>
@@ -286,15 +362,12 @@ async function openPageModal(page = null) {
       </div>
       <div class="row">
         <div class="form-group">
-          <label>Navbar Order</label>
-          <input type="number" id="pmOrder" value="${escapeHtml(page ? page.navbar_order : 0)}" min="0">
-        </div>
-        <div class="form-group">
           <label style="display:flex;align-items:center;gap:6px;">
             <input type="checkbox" id="pmVisible" ${(page&&page.is_visible)!==false?'checked':''}> Visible
           </label>
         </div>
       </div>
+      <input type="hidden" id="pmOrder" value="${escapeHtml(page ? page.navbar_order : 0)}">
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" id="genericClose">Cancel</button>
@@ -358,7 +431,7 @@ async function loadSections() {
       return;
     }
     let html = `<table><thead><tr>
-      <th class="t-px">#</th><th>Type</th><th>Title</th><th>Content / Media</th><th>Visible</th><th>Order</th><th class="t-actions">Actions</th>
+      <th class="t-px">#</th><th>Type</th><th>Title</th><th>Content / Media</th><th>Visible</th><th>Position</th><th>Move</th><th class="t-actions">Actions</th>
     </tr></thead><tbody>`;
     data.sections.forEach((s, i) => {
       const preview = (s.media_url || s.content || '').length > 40 ? (s.media_url || s.content || '').slice(0,40)+'…' : (s.media_url || s.content || '—');
@@ -368,7 +441,11 @@ async function loadSections() {
         <td>${escapeHtml(s.title || '—')}</td>
         <td title="${escapeHtml(s.media_url || s.content || '')}"><code style="font-size:0.78rem;color:#475569;">${escapeHtml(preview)}</code></td>
         <td><span class="t-badge ${s.is_visible?'t-badge-true':'t-badge-false'}">${s.is_visible ? 'Yes' : 'No'}</span></td>
-        <td>${s.sort_order}</td>
+        <td>${i + 1}</td>
+        <td>
+          <button class="btn-icon" type="button" title="Move up" aria-label="Move section up" data-move-section="${s.id}" data-direction="up" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button class="btn-icon" type="button" title="Move down" aria-label="Move section down" data-move-section="${s.id}" data-direction="down" ${i === data.sections.length - 1 ? 'disabled' : ''}>↓</button>
+        </td>
         <td class="t-actions">
           <button class="btn-icon edit" title="Edit" data-edit-section="${s.id}">✎</button>
           <button class="btn-icon del" title="Delete" data-delete-section="${s.id}">🗑</button>
@@ -382,6 +459,9 @@ async function loadSections() {
     });
     wrap.querySelectorAll('[data-delete-section]').forEach(button => {
       button.addEventListener('click', () => deleteSection(button.dataset.deleteSection));
+    });
+    wrap.querySelectorAll('[data-move-section]').forEach(button => {
+      button.addEventListener('click', () => moveSection(button.dataset.moveSection, button.dataset.direction));
     });
   } catch (e) { toast(e.message, true); }
 }
@@ -398,7 +478,7 @@ async function openSectionModal(sec = null) {
     toast(error.message, true);
   }
   const mediaChoices = mediaOptions.length
-    ? mediaOptions.map(media => `<option value="${escapeHtml(media.url)}">${escapeHtml(media.filename || media.url)}</option>`).join('')
+    ? mediaOptions.map(media => `<option value="${escapeHtml(media.url)}">${escapeHtml([media.page_title, media.section_title, media.filename].filter(Boolean).join(' · ') || media.url)}</option>`).join('')
     : '<option value="">No uploaded images</option>';
   const types = ['hero','gallery','story','why','features','stats','process','reviews','contact','cta','text','image'];
   const typeChips = types.map(t => `<div class="type-chip ${(sec&&sec.section_type===t)||(!sec&&t==='text')?'selected':''}" data-type="${t}">${escapeHtml(t)}</div>`).join('');
@@ -416,7 +496,7 @@ async function openSectionModal(sec = null) {
       <div class="form-group">
         <label for="smContent">Content</label>
         ${contentHtml}
-        <div class="modal-hint">Use plain text for story copy. Gallery JSON records support title, text, image, category, badge, altitude, coordinates, duration, price and details. Reviews use author, initials, trip, text, category and rating. Features, stats and process sections use JSON records with title and text. Changes are saved to the database and appear on the website.</div>
+        <div class="modal-hint">Use plain text for story copy. Gallery JSON records support title, text, image, category, badge, altitude, coordinates, duration, price and details. Customer reviews are submitted on the Reviews page and managed in Traveller Reviews. Features, stats and process sections use JSON records with title and text. Changes are saved to the database and appear on the website.</div>
       </div>
       <div class="form-group" id="mediaUrlGroup" style="${sec&&['hero','image','story','why','cta'].includes(sec.section_type)?'':'display:none'}">
         <label>Image URL</label>
@@ -426,7 +506,6 @@ async function openSectionModal(sec = null) {
         </select>
       </div>
       <div class="row">
-        <div class="form-group"><label>Sort Order</label><input type="number" id="smOrder" value="${escapeHtml(sec ? sec.sort_order : 0)}" min="0"></div>
         <div class="form-group"><label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="smVisible" ${(sec&&sec.is_visible)!==false?'checked':''}> Visible</label></div>
       </div>
     </div>
@@ -439,7 +518,6 @@ async function openSectionModal(sec = null) {
     const type = document.getElementById('smType').value;
     const title = document.getElementById('smTitle').value;
     const contentVal = document.getElementById('smContent').value;
-    const order = parseInt(document.getElementById('smOrder').value || '0', 10);
     const visible = document.getElementById('smVisible').checked;
     const mediaUrl = document.getElementById('smMediaUrl') ? document.getElementById('smMediaUrl').value : '';
     if (!title) {
@@ -447,7 +525,7 @@ async function openSectionModal(sec = null) {
       return false;
     }
     try {
-      const body = { page_id: parseInt(pageId,10), section_type: type, title, content: contentVal, media_url: mediaUrl, is_visible: visible, sort_order: order };
+      const body = { page_id: parseInt(pageId,10), section_type: type, title, content: contentVal, media_url: mediaUrl, is_visible: visible };
       if (isEdit) {
         await api(`/admin/api/sections/${sec.id}`, { method: 'PUT', body: JSON.stringify(body) });
       } else {
@@ -477,6 +555,17 @@ async function openSectionModal(sec = null) {
   });
 }
 
+async function moveSection(id, direction) {
+  try {
+    await api(`/admin/api/sections/${id}/move`, {
+      method: 'POST',
+      body: JSON.stringify({ direction }),
+    });
+    await loadSections();
+    toast('Section order saved & live');
+  } catch (e) { toast(e.message, true); }
+}
+
 async function deleteSection(id) {
   if (!confirm('Delete this section?')) return;
   try {
@@ -492,16 +581,20 @@ async function loadMedia() {
     const data = await api('/admin/api/media');
     const grid = document.getElementById('mediaGrid');
     if (!data.media || data.media.length === 0) {
-      grid.innerHTML = '<div class="empty-state"><span class="emoji">🖼️</span><p>No media uploaded yet.</p></div>';
+      grid.innerHTML = '<div class="empty-state"><span class="emoji">🖼️</span><p>No website images are indexed yet.</p></div>';
       return;
     }
     grid.innerHTML = data.media.map(m => `
       <div class="media-item">
-        <div class="media-img" style="background-image:url('${escapeHtml(m.url)}')"></div>
+        <div class="media-img"><img src="${escapeHtml(m.url)}" alt="${escapeHtml(m.alt_text || m.filename || '')}" loading="lazy"></div>
         <div class="media-url"><code>${escapeHtml(m.url)}</code><button class="btn btn-outline btn-sm" type="button" data-copy-media="${escapeHtml(m.url)}">Copy URL</button></div>
         <footer>
-          <div class="media-name">${escapeHtml(m.filename || m.url)}</div>
+          <div class="media-name" title="${escapeHtml([m.page_title, m.section_title].filter(Boolean).join(' · '))}">
+            ${escapeHtml(m.filename || m.url)}
+            <small>${escapeHtml([m.page_title, m.section_title].filter(Boolean).join(' · ') || 'Unassigned')}</small>
+          </div>
           <div class="media-actions">
+            <button class="btn-icon edit" title="Edit image details" data-edit-media="${m.id}">✎</button>
             <button class="btn-icon del" title="Delete" onclick="deleteMedia(${m.id})">🗑</button>
           </div>
         </footer>
@@ -517,20 +610,40 @@ async function loadMedia() {
         }
       });
     });
+    grid.querySelectorAll('[data-edit-media]').forEach(button => {
+      button.addEventListener('click', () => openMediaEdit(data.media.find(media => media.id === Number(button.dataset.editMedia))));
+    });
   } catch (e) { toast(e.message, true); }
 }
 
 async function openMediaModal() {
+  let pages = [];
+  try {
+    pages = (await api('/admin/api/pages')).pages || [];
+  } catch (error) {
+    toast(error.message, true);
+    return;
+  }
   const content = `
     <div class="modal-header"><h3>Upload Image</h3></div>
     <div class="modal-body">
       <div class="form-group">
         <label>Image file</label>
-        <input type="file" id="mFile" accept="image/jpeg,image/png,image/webp,image/gif" required>
+        <input type="file" id="mFile" accept=".jpg,.jpeg,.png,image/jpeg,image/png" required>
       </div>
       <div class="form-group">
         <label>Alt text</label>
         <input type="text" id="mAlt" placeholder="Description of the image">
+      </div>
+      <div class="row">
+        <div class="form-group">
+          <label for="mPage">Page (optional)</label>
+          <select id="mPage"><option value="">Not assigned</option>${pages.map(page => `<option value="${escapeHtml(page.id)}" data-slug="${escapeHtml(page.slug)}">${escapeHtml(page.title)}</option>`).join('')}</select>
+        </div>
+        <div class="form-group">
+          <label for="mSection">Section (optional)</label>
+          <select id="mSection"><option value="">Choose a page first</option></select>
+        </div>
       </div>
       <div class="img-preview" id="mPreview"><p>Select an image to preview</p></div>
     </div>
@@ -548,6 +661,11 @@ async function openMediaModal() {
     const form = new FormData();
     form.append('file', file);
     form.append('alt_text', document.getElementById('mAlt').value || '');
+    const pageSelect = document.getElementById('mPage');
+    const selectedPage = pageSelect.options[pageSelect.selectedIndex];
+    if (selectedPage && selectedPage.dataset.slug) form.append('page_slug', selectedPage.dataset.slug);
+    const sectionId = document.getElementById('mSection').value;
+    if (sectionId) form.append('section_id', sectionId);
     try {
       await api('/admin/api/media', { method: 'POST', body: form });
       await loadMedia();
@@ -558,6 +676,9 @@ async function openMediaModal() {
       return false;
     }
   }, () => {
+    document.getElementById('mPage').addEventListener('change', event => {
+      void loadMediaSectionOptions(event.target.value);
+    });
     const input = document.getElementById('mFile');
     const preview = document.getElementById('mPreview');
     input.addEventListener('change', () => {
@@ -566,6 +687,63 @@ async function openMediaModal() {
         preview.innerHTML = `<img src="${URL.createObjectURL(f)}" alt="preview">`;
         preview.querySelectorAll('p').forEach(p=>p.style.display='none');
       }
+    });
+  });
+}
+
+async function loadMediaSectionOptions(pageId) {
+  const select = document.getElementById('mSection');
+  if (!select) return;
+  if (!pageId) {
+    select.innerHTML = '<option value="">Not assigned</option>';
+    return;
+  }
+  try {
+    const data = await api(`/admin/api/sections?page_id=${encodeURIComponent(pageId)}`);
+    select.innerHTML = '<option value="">Not assigned</option>' +
+      (data.sections || []).map(section => `<option value="${section.id}">${escapeHtml(section.title || section.section_type)}</option>`).join('');
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+function openMediaEdit(media) {
+  if (!media) return;
+  const content = `
+    <div class="modal-header"><h3>Edit Image Details</h3></div>
+    <div class="modal-body">
+      <div class="form-group"><label for="mediaFilename">Filename / label</label><input id="mediaFilename" maxlength="255" value="${escapeHtml(media.filename || '')}" required></div>
+      <div class="form-group"><label for="mediaAltText">Alt text</label><input id="mediaAltText" maxlength="255" value="${escapeHtml(media.alt_text || '')}"></div>
+      <div class="form-group"><label for="mediaFile">Replace image (JPG, JPEG or PNG)</label><input id="mediaFile" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png"></div>
+      <div class="img-preview" id="mediaEditPreview"><img src="${escapeHtml(media.url)}" alt="${escapeHtml(media.alt_text || media.filename || '')}" style="display:block"></div>
+      <div class="modal-hint">To use a different picture in a page, choose its URL from Media Library in that page's section editor.</div>
+    </div>
+    <div class="modal-footer"><button class="btn btn-outline" id="genericClose">Cancel</button><button class="btn btn-primary" id="mediaEditSave">Save details</button></div>`;
+  openGenericModal(content, async () => {
+    try {
+      const form = new FormData();
+      form.append('filename', document.getElementById('mediaFilename').value);
+      form.append('alt_text', document.getElementById('mediaAltText').value);
+      const file = document.getElementById('mediaFile').files[0];
+      if (file) form.append('file', file);
+      await api(`/admin/api/media/${media.id}`, {
+        method: 'PUT',
+        body: form,
+      });
+      await loadMedia();
+      toast(file ? 'Image replaced & live' : 'Image details saved');
+      return true;
+    } catch (error) {
+      toast(error.message, true);
+      return false;
+    }
+  }, () => {
+    const input = document.getElementById('mediaFile');
+    input.addEventListener('change', () => {
+      const file = input.files[0];
+      if (!file) return;
+      const preview = document.getElementById('mediaEditPreview');
+      preview.innerHTML = `<img src="${URL.createObjectURL(file)}" alt="Image preview" style="display:block">`;
     });
   });
 }
@@ -589,7 +767,7 @@ async function loadNavbar() {
       return;
     }
     let html = `<table><thead><tr>
-      <th class="t-px">#</th><th>Label</th><th>URL</th><th>Visible</th><th>Order</th><th class="t-actions">Actions</th>
+      <th class="t-px">#</th><th>Label</th><th>URL</th><th>Visible</th><th class="t-actions">Actions</th>
     </tr></thead><tbody>`;
     data.items.forEach((it, i) => {
       html += `<tr>
@@ -597,8 +775,9 @@ async function loadNavbar() {
         <td>${escapeHtml(it.label)}</td>
         <td><code style="font-size:0.8rem;color:#475569;">${escapeHtml(it.url || '#')}</code></td>
         <td><span class="t-badge ${it.is_visible?'t-badge-true':'t-badge-false'}">${it.is_visible ? 'Yes' : 'No'}</span></td>
-        <td>${it.sort_order}</td>
         <td class="t-actions">
+          <button class="btn-icon reorder" title="Move ${escapeHtml(it.label)} up" aria-label="Move ${escapeHtml(it.label)} up" data-move-navbar="${it.id}" data-direction="up" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button class="btn-icon reorder" title="Move ${escapeHtml(it.label)} down" aria-label="Move ${escapeHtml(it.label)} down" data-move-navbar="${it.id}" data-direction="down" ${i === data.items.length - 1 ? 'disabled' : ''}>↓</button>
           <button class="btn-icon edit" title="Edit" data-edit-navbar="${it.id}">✎</button>
           <button class="btn-icon del" title="Delete" data-delete-navbar="${it.id}">🗑</button>
         </td>
@@ -608,6 +787,9 @@ async function loadNavbar() {
     wrap.innerHTML = html;
     wrap.querySelectorAll('[data-edit-navbar]').forEach(button => {
       button.addEventListener('click', () => openNavbarModal(data.items.find(item => item.id === Number(button.dataset.editNavbar))));
+    });
+    wrap.querySelectorAll('[data-move-navbar]').forEach(button => {
+      button.addEventListener('click', () => moveNavbarItem(button.dataset.moveNavbar, button.dataset.direction));
     });
     wrap.querySelectorAll('[data-delete-navbar]').forEach(button => {
       button.addEventListener('click', () => deleteNavbar(button.dataset.deleteNavbar));
@@ -630,7 +812,6 @@ async function openNavbarModal(it = null) {
       </div>
       <div class="row">
         <div class="form-group"><label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="nmVisible" ${(it&&it.is_visible)!==false?'checked':''}> Visible</label></div>
-        <div class="form-group"><label>Order</label><input type="number" id="nmOrder" value="${escapeHtml(it ? it.sort_order : 0)}" min="0"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -642,16 +823,15 @@ async function openNavbarModal(it = null) {
     const label = document.getElementById('nmLabel').value;
     const url = document.getElementById('nmUrl').value;
     const visible = document.getElementById('nmVisible').checked;
-    const order = parseInt(document.getElementById('nmOrder').value || '0', 10);
     if (!label) {
       toast('Label is required', true);
       return false;
     }
     try {
       if (isEdit) {
-        await api(`/admin/api/navbar/${it.id}`, { method: 'PUT', body: JSON.stringify({ label, url, is_visible: visible, sort_order: order }) });
+        await api(`/admin/api/navbar/${it.id}`, { method: 'PUT', body: JSON.stringify({ label, url, is_visible: visible }) });
       } else {
-        await api('/admin/api/navbar', { method: 'POST', body: JSON.stringify({ label, url, is_visible: visible, sort_order: order }) });
+        await api('/admin/api/navbar', { method: 'POST', body: JSON.stringify({ label, url, is_visible: visible }) });
       }
       await loadNavbar();
       toast(isEdit ? 'Navbar updated & live' : 'Navbar item added & live');
@@ -661,6 +841,16 @@ async function openNavbarModal(it = null) {
       return false;
     }
   });
+}
+
+async function moveNavbarItem(id, direction) {
+  try {
+    await api(`/admin/api/navbar/${id}/move`, { method: 'POST', body: JSON.stringify({ direction }) });
+    await loadNavbar();
+    toast('Navbar order updated & live');
+  } catch (error) {
+    toast(error.message, true);
+  }
 }
 
 async function deleteNavbar(id) {
@@ -692,13 +882,13 @@ async function loadContacts() {
         <td><a href="mailto:${escapeHtml(c.email)}" style="color:var(--primary);font-size:0.88rem;">${escapeHtml(c.email)}</a></td>
         <td><code style="font-size:0.82rem;color:#475569;max-width:260px;display:block;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(c.message || '')}</code></td>
         <td>
-          <select class="status-select" data-id="${c.id}" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:${solved?'#dcfce7':'#fff'};color:${solved?'#059669':'#0f172a'};">
+          <select class="status-select" data-id="${c.id}">
             <option value="unsolved" ${!solved?'selected':''}>Unsolved</option>
             <option value="solved" ${solved?'selected':''}>Solved</option>
           </select>
         </td>
         <td style="font-size:0.82rem;color:#64748b;">${new Date(c.created_at).toLocaleString()}</td>
-        <td class="t-actions"></td>
+        <td class="t-actions"><button class="btn-icon del" title="Delete contact message" aria-label="Delete contact message" data-delete-contact="${c.id}">🗑</button></td>
       </tr>`;
     });
     html += '</tbody></table>';
@@ -707,6 +897,9 @@ async function loadContacts() {
       sel.addEventListener('change', () => {
         updateContactStatus(sel.getAttribute('data-id'), sel.value);
       });
+    });
+    wrap.querySelectorAll('[data-delete-contact]').forEach(button => {
+      button.addEventListener('click', () => deleteContact(button.dataset.deleteContact));
     });
   } catch (e) { toast(e.message, true); }
 }
@@ -719,6 +912,79 @@ async function updateContactStatus(id, status) {
     toast(e.message, true);
     await loadContacts();
   }
+}
+
+async function deleteContact(id) {
+  if (!confirm('Permanently delete this contact message from the database?')) return;
+  try {
+    await api(`/admin/api/contacts/${id}`, { method: 'DELETE' });
+    await loadContacts();
+    toast('Contact message deleted');
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+// ---------- Traveller reviews ----------
+async function loadReviews() {
+  try {
+    const data = await api('/admin/api/reviews');
+    const wrap = document.getElementById('reviewsTable');
+    if (!data.reviews || data.reviews.length === 0) {
+      wrap.innerHTML = '<div class="empty-state"><span class="emoji">★</span><p>No traveller reviews yet.</p></div>';
+      return;
+    }
+    let html = `<table><thead><tr>
+      <th>Name and contact</th><th>Rating</th><th>Place</th><th>Review</th><th>Given</th><th>Display</th><th>Action</th>
+    </tr></thead><tbody>`;
+    data.reviews.forEach(review => {
+      const stars = '★'.repeat(review.rating) + '☆'.repeat(5 - review.rating);
+      html += `<tr>
+        <td><strong>${escapeHtml(review.name)}</strong><small>${escapeHtml(review.phone)}</small>${review.email ? `<small>${escapeHtml(review.email)}</small>` : ''}</td>
+        <td class="admin-review-stars" aria-label="${review.rating} out of 5 stars">${stars}</td>
+        <td>${escapeHtml(review.place)}</td>
+        <td class="admin-review-comment">${escapeHtml(review.comment)}</td>
+        <td>${escapeHtml(review.review_month)} ${escapeHtml(review.review_year)}</td>
+        <td><select class="review-visibility" data-id="${review.id}" aria-label="Display review by ${escapeHtml(review.name)}">
+          <option value="false" ${!review.is_visible ? 'selected' : ''}>Pending / Hidden</option>
+          <option value="true" ${review.is_visible ? 'selected' : ''}>Published</option>
+        </select></td>
+        <td><button class="btn-icon del" type="button" title="Delete review" data-delete-review="${review.id}">🗑</button></td>
+      </tr>`;
+    });
+    wrap.innerHTML = html + '</tbody></table>';
+    wrap.querySelectorAll('.review-visibility').forEach(select => {
+      select.addEventListener('change', () => updateReviewVisibility(select.dataset.id, select.value === 'true'));
+    });
+    wrap.querySelectorAll('[data-delete-review]').forEach(button => {
+      button.addEventListener('click', () => deleteReview(button.dataset.deleteReview));
+    });
+  } catch (error) { toast(error.message, true); }
+}
+
+async function updateReviewVisibility(id, isVisible) {
+  try {
+    await api(`/admin/api/reviews/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_visible: isVisible }),
+    });
+    await loadReviews();
+    await loadStats();
+    toast(isVisible ? 'Review approved and published' : 'Review hidden');
+  } catch (error) {
+    toast(error.message, true);
+    await loadReviews();
+  }
+}
+
+async function deleteReview(id) {
+  if (!confirm('Delete this traveller review permanently?')) return;
+  try {
+    await api(`/admin/api/reviews/${id}`, { method: 'DELETE' });
+    await loadReviews();
+    await loadStats();
+    toast('Review deleted');
+  } catch (error) { toast(error.message, true); }
 }
 
 // ---------- Generic modal ----------

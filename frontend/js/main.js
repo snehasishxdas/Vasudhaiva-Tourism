@@ -9,6 +9,8 @@ let navbarItems = [];
 let currentPage = null;
 let reviewItems = [];
 let activeReview = 0;
+let siteReviews = [];
+let reviewSummary = { average: 0, count: 0 };
 
 function isSafeUrl(value) {
   if (typeof value !== 'string') return false;
@@ -69,14 +71,17 @@ async function getJson(url) {
 async function init() {
   const slug = location.pathname.replace(/\/+$/, '').split('/').filter(Boolean).pop() || 'home';
   try {
-    const [settingsResponse, navbarResponse, pageResponse] = await Promise.all([
+    const [settingsResponse, navbarResponse, pageResponse, reviewsResponse] = await Promise.all([
       getJson(`${API}/api/settings`),
       getJson(`${API}/api/navbar`),
       getJson(`${API}/api/pages/${encodeURIComponent(slug)}`),
+      getJson(`${API}/api/reviews`),
     ]);
     settings = settingsResponse.settings || {};
     navbarItems = navbarResponse.items || [];
     currentPage = pageResponse.success ? pageResponse.page : null;
+    siteReviews = reviewsResponse.reviews || [];
+    reviewSummary = reviewsResponse.summary || reviewSummary;
     renderChrome();
     if (!currentPage) {
       renderNotFound();
@@ -84,6 +89,7 @@ async function init() {
     }
     renderPage(currentPage);
     wireContactForm();
+    wireReviewForm();
     wirePageInteractions();
     loadSiteRevision();
     window.setInterval(checkSiteRevision, 10000);
@@ -95,6 +101,11 @@ async function init() {
 
 function renderBrand(siteName, logoUrl) {
   return `<img src="${escapeHtml(logoUrl)}" alt=""><span class="brand-copy"><strong>${escapeHtml(siteName)}</strong><small>TOURISM · EST. 2018</small></span>`;
+}
+
+function phoneHref(value) {
+  const number = String(value || '').replace(/[^\d+]/g, '');
+  return /^\+?\d{5,}$/.test(number) ? `tel:${number}` : '';
 }
 
 function renderChrome() {
@@ -113,25 +124,74 @@ function renderChrome() {
     .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
   $('#navLinks').innerHTML = links.map((item, index) => {
     const active = currentPage && (item.url === '/' ? currentPage.slug === 'home' : item.url === `/${currentPage.slug}`);
-    return `<a href="${escapeHtml(item.url)}" ${active ? 'aria-current="page"' : ''}><span>${String(index + 1).padStart(2, '0')}</span>${escapeHtml(item.label)}</a>`;
+    const memberPortal = item.url === '/admin/';
+    return `<a href="${escapeHtml(item.url)}" ${memberPortal ? 'data-member-portal="true"' : ''} ${active ? 'aria-current="page"' : ''}><span>${memberPortal ? '↗' : String(index + 1).padStart(2, '0')}</span>${escapeHtml(item.label)}</a>`;
   }).join('');
-  $('#footerLinks').innerHTML = links.map(item =>
+  $('#footerLinks').innerHTML = links.filter(item => item.url !== '/admin/').map(item =>
     `<a href="${escapeHtml(item.url)}">${escapeHtml(item.label)}</a>`
   ).join('');
 
-  const phone = settings.contact_phone || '';
-  const headerPhone = $('#headerPhone');
-  if (phone) {
-    headerPhone.href = `tel:${escapeHtml(phone.replace(/[^\d+]/g, ''))}`;
-    headerPhone.textContent = `☎  ${phone}`;
-  } else {
-    headerPhone.hidden = true;
-  }
   const contactInfo = [];
   if (settings.contact_email) contactInfo.push(`<a href="mailto:${escapeHtml(settings.contact_email)}">${escapeHtml(settings.contact_email)}</a>`);
-  if (phone) contactInfo.push(`<a href="tel:${escapeHtml(phone.replace(/[^\d+]/g, ''))}">${escapeHtml(phone)}</a>`);
+  [settings.contact_phone, settings.contact_phone_2, settings.contact_phone_3].filter(Boolean).forEach(phone => {
+    const href = phoneHref(phone);
+    if (href) contactInfo.push(`<a href="${escapeHtml(href)}">${escapeHtml(phone)}</a>`);
+  });
   if (settings.address) contactInfo.push(`<span>${escapeHtml(settings.address)}</span>`);
   $('#footerContact').innerHTML = contactInfo.join('<span aria-hidden="true"> · </span>');
+  $('#footerSocial').innerHTML = renderSocialLinks();
+}
+
+function renderSocialLinks(heading = '') {
+  const linksByKind = {
+    instagram: ['instagram', 'Instagram', settings.social_instagram_url],
+    facebook: ['facebook', 'Facebook', settings.social_facebook_url],
+    whatsapp: ['whatsapp', 'WhatsApp', settings.social_whatsapp_url],
+    email: ['email', 'Email', settings.contact_email ? `mailto:${settings.contact_email}` : ''],
+    phone: ['phone', 'Phone', phoneHref(settings.contact_phone)],
+  };
+  const defaultOrder = Object.keys(linksByKind);
+  const configuredOrder = String(settings.social_links_order || '').split(',').map(value => value.trim());
+  const validOrder = configuredOrder.filter((kind, index) =>
+    Object.hasOwn(linksByKind, kind) && configuredOrder.indexOf(kind) === index
+  );
+  const links = [...validOrder, ...defaultOrder.filter(kind => !validOrder.includes(kind))]
+    .map(kind => linksByKind[kind])
+    .filter(([kind, _label, href]) => safeSocialHref(kind, href));
+  if (!links.length) return '';
+  const iconPaths = {
+    instagram: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="18" cy="6" r="1"/>',
+    facebook: '<path d="M14 8h3V4h-3a5 5 0 0 0-5 5v3H6v4h3v4h4v-4h3l1-4h-4V9a1 1 0 0 1 1-1z"/>',
+    whatsapp: '<path d="M20 11.5a8 8 0 0 1-11.8 7L4 20l1.5-4A8 8 0 1 1 20 11.5z"/><path d="M9 8.5c.6 2 2 3.5 4.5 4.5l1-1 2 1c-.2 1.5-1.2 2.2-2.5 2-3.5-.6-6.5-3.5-7-7-.2-1.2.6-2.2 2-2.5l1 2z"/>',
+    email: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/>',
+    phone: '<path d="M7 3h10v18H7z"/><path d="M10 6h4M11 18h2"/>',
+  };
+  return `<div class="social-links">${heading ? `<strong>${escapeHtml(heading)}</strong>` : ''}
+    <div class="social-link-list">${links.map(([kind, label, href]) => {
+      const external = /^https:/i.test(href);
+      return `<a class="social-link social-${kind}" href="${escapeHtml(href)}" aria-label="${label}" title="${label}" ${external ? 'target="_blank" rel="noopener noreferrer"' : ''}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">${iconPaths[kind]}</svg><span>${label}</span>
+      </a>`;
+    }).join('')}</div>
+  </div>`;
+}
+
+function safeSocialHref(kind, value) {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  const href = value.trim();
+  if (kind === 'email') return /^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(href);
+  if (kind === 'phone') return /^tel:\+?[\d().\-\s]+$/i.test(href);
+  const allowedHosts = {
+    instagram: ['instagram.com', 'www.instagram.com'],
+    facebook: ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'fb.com', 'www.fb.com'],
+    whatsapp: ['wa.me', 'www.whatsapp.com', 'api.whatsapp.com'],
+  };
+  try {
+    const url = new URL(href);
+    return url.protocol === 'https:' && allowedHosts[kind]?.includes(url.hostname.toLowerCase()) && url.pathname !== '/';
+  } catch {
+    return false;
+  }
 }
 
 function pageSections(page) {
@@ -172,6 +232,12 @@ function renderPage(page) {
     case 'contact':
       markup = renderContactPage(sections, hero);
       break;
+    case 'reviews':
+      markup = renderReviewPage(sections);
+      break;
+    case 'blog':
+      markup = renderBlogPage(sections, hero);
+      break;
     default:
       markup = renderGenericPage(page, sections, hero);
   }
@@ -184,7 +250,7 @@ function renderHome(sections, hero) {
   const stats = parseItems(sectionOf(sections, 'stats')?.content);
   const reviews = sectionOf(sections, 'reviews');
   const cta = sectionOf(sections, 'cta');
-  reviewItems = parseItems(reviews?.content);
+  reviewItems = siteReviews;
   activeReview = 0;
   return `${renderHomeHero(hero, stats)}
     ${gallery ? renderGallery(gallery, { home: true }) : ''}
@@ -209,6 +275,7 @@ function renderHomeHero(hero, stats) {
         <a class="site-button site-button-orange" href="/destinations">Explore expeditions <span>→</span></a>
         <a class="site-button site-button-ghost" href="/our-story"><span aria-hidden="true">▶</span> Our ethos</a>
       </div>
+      ${renderSocialLinks()}
     </div>
     ${displayedStats.length ? `<div class="hero-stats">${displayedStats.map(item =>
       `<div class="hero-stat"><small>${escapeHtml(item.title)}</small><strong>${escapeHtml(item.text)}</strong></div>`
@@ -312,8 +379,14 @@ function renderWhyUs(sections) {
 }
 
 function renderReviews(section) {
+  if (!siteReviews.length) {
+    return `<section class="content-section reviews-section" aria-label="Traveller reviews">
+      <header class="section-head"><div><p class="section-kicker">04 — Expedition journal</p><h2>${displayTitle(section.title || 'Voices from the summits.')}</h2></div></header>
+      <article class="review-card"><p>Be the first to share your journey with us.</p><a class="site-button site-button-ghost" href="/reviews">Share a review</a></article>
+    </section>`;
+  }
   return `<section class="content-section reviews-section" aria-label="Traveller reviews">
-    <header class="section-head"><div><p class="section-kicker">04 — Expedition journal</p><h2>${displayTitle(section.title || 'Voices from the summits.')}</h2></div></header>
+    <header class="section-head"><div><p class="section-kicker">04 — Expedition journal</p><h2>${displayTitle(section.title || 'Voices from the summits.')}</h2></div><a class="text-link" href="/reviews">All traveller reviews ↗</a></header>
     <article class="review-card" aria-live="polite">
       <div id="reviewContent">${reviewMarkup(reviewItems[0])}</div>
     </article>
@@ -327,15 +400,21 @@ function renderReviews(section) {
 
 function reviewMarkup(review) {
   if (!review) return '<p>No reviews have been added yet.</p>';
-  const initials = review.initials || review.author.split(/\s+/).map(part => part[0] || '').join('').slice(0, 2).toUpperCase();
-  return `<div class="review-stars" aria-label="${Math.min(review.rating, 5)} out of 5 stars">${'★'.repeat(Math.min(review.rating, 5))}</div>
-    <blockquote class="review-quote">“${escapeHtml(review.text)}”</blockquote>
-    <div class="review-meta"><span class="review-avatar">${escapeHtml(initials)}</span><span><strong>${escapeHtml(review.author)}</strong><small>${escapeHtml(review.trip)}</small></span><span class="review-place">${escapeHtml(review.category)}</span></div>`;
+  const name = review.name || review.author || 'Traveller';
+  const comment = review.comment || review.text || '';
+  const initials = name.split(/\s+/).map(part => part[0] || '').join('').slice(0, 2).toUpperCase();
+  const date = [review.place, review.review_month, review.review_year].filter(Boolean).join(' · ');
+  const rating = Math.min(5, Math.max(1, Number(review.rating) || 5));
+  return `<div class="review-stars" role="img" aria-label="${rating} out of 5 stars">${'★'.repeat(rating)}${'☆'.repeat(5 - rating)}</div>
+    <blockquote class="review-quote">“${escapeHtml(comment)}”</blockquote>
+    <div class="review-meta"><span class="review-avatar">${escapeHtml(initials)}</span><span><strong>${escapeHtml(name)}</strong><small>${escapeHtml(date)}</small></span><span class="review-place">${escapeHtml(review.place || review.category || '')}</span></div>`;
 }
 
 function renderCta(section) {
   const image = section.media_url ? `style="--cta-image:${cssUrl(section.media_url)}"` : '';
-  return `<section class="cta-panel" ${image}><div><p class="section-kicker">Departures open · 2026 season</p><h2>${displayTitle(section.title)}</h2><p>${escapeHtml(section.content)}</p><div class="cta-actions"><a class="site-button site-button-orange" href="/destinations">View all expeditions <span>→</span></a><a class="site-button site-button-ghost" href="/contact">Talk to a guide</a></div></div></section>`;
+  const whatsapp = safeSocialHref('whatsapp', settings.social_whatsapp_url) ? settings.social_whatsapp_url : '/contact';
+  const openWhatsApp = whatsapp.startsWith('https:') ? 'target="_blank" rel="noopener noreferrer"' : '';
+  return `<section class="cta-panel" ${image}><div><p class="section-kicker">Departures open · ${escapeHtml(settings.departure_season || '2027 season')}</p><h2>${displayTitle(section.title)}</h2><p>${escapeHtml(section.content)}</p><div class="cta-actions"><a class="site-button site-button-orange" href="/destinations">View all expeditions <span>→</span></a><a class="site-button site-button-ghost" href="${escapeHtml(whatsapp)}" ${openWhatsApp}>Talk to a guide</a></div></div></section>`;
 }
 
 function renderOurStory(sections) {
@@ -368,14 +447,86 @@ function renderContactPage(sections, hero) {
   const header = cta ? renderCta(cta) : renderBanner(hero, currentPage.title);
   const title = contact?.title || 'Your journey begins with one conversation.';
   const details = [];
-  if (settings.contact_phone) details.push(`<article class="contact-card"><strong>Direct hotline</strong><span>${escapeHtml(settings.contact_phone)} · Speak with a trip specialist.</span></article>`);
-  if (settings.contact_email) details.push(`<article class="contact-card"><strong>Email our team</strong><span>${escapeHtml(settings.contact_email)}</span></article>`);
+  [settings.contact_phone, settings.contact_phone_2, settings.contact_phone_3].filter(Boolean).forEach((phone, index) => {
+    const href = phoneHref(phone);
+    if (href) details.push(`<article class="contact-card"><strong>${index === 0 ? 'Direct hotline' : `Phone ${index + 1}`}</strong><a href="${escapeHtml(href)}">${escapeHtml(phone)}</a></article>`);
+  });
+  if (settings.contact_email) details.push(`<article class="contact-card"><strong>Email our team</strong><a href="mailto:${escapeHtml(settings.contact_email)}">${escapeHtml(settings.contact_email)}</a></article>`);
   if (settings.address) details.push(`<article class="contact-card"><strong>Basecamp HQ</strong><span>${escapeHtml(settings.address)}</span></article>`);
   if (!details.length) details.push('<article class="contact-card"><strong>Expedition concierge</strong><span>Tell us what you dream of and our team will help shape the route.</span></article>');
   return `${header}<section class="content-section"><div class="contact-layout">
-    <div class="contact-copy"><p class="section-kicker">05 — Bespoke concierge</p><h2>${displayTitle(title)}</h2><p>${escapeHtml(contact?.content || 'Share a few details and our expedition team will be in touch to help shape your journey.')}</p><div class="contact-cards">${details.join('')}</div></div>
+    <div class="contact-copy"><p class="section-kicker">05 — Bespoke concierge</p><h2>${displayTitle(title)}</h2><p>${escapeHtml(contact?.content || 'Share a few details and our expedition team will be in touch to help shape your journey.')}</p><div class="contact-cards">${details.join('')}</div>${renderSocialLinks('Connect with our team')}</div>
     ${contactForm()}
   </div></section>`;
+}
+
+function renderReviewPage(sections) {
+  const section = sectionOf(sections, 'reviews');
+  const moments = sectionOf(sections, 'gallery');
+  const average = Math.min(5, Math.max(0, Number(reviewSummary.average) || 0));
+  const cards = siteReviews.map(review => `
+    <article class="public-review-card">
+      <div class="review-stars" role="img" aria-label="${review.rating} out of 5 stars">${'★'.repeat(review.rating)}${'☆'.repeat(5 - review.rating)}</div>
+      <blockquote>“${escapeHtml(review.comment)}</blockquote>
+      <div class="public-review-meta"><strong>${escapeHtml(review.name)}</strong><span>${escapeHtml(review.place)}</span><small>${escapeHtml(review.review_month)} ${escapeHtml(review.review_year)}</small></div>
+    </article>`).join('');
+  return `<section class="content-section review-page">
+    <header class="review-page-header">
+      <p class="section-kicker">04 — Expedition journal</p>
+      <h1>${displayTitle(section?.title || 'Stories from the trail.')}</h1>
+      <p>Real notes from travellers who have explored the world with us.</p>
+      <div class="review-average" aria-label="${average.toFixed(1)} out of 5 from ${reviewSummary.count || 0} published reviews">
+        <strong>${average.toFixed(1)}</strong><span>out of 5</span>
+        <div class="review-average-stars" role="img" aria-label="${average.toFixed(1)} out of 5 stars"><span style="width:${average * 20}%">★★★★★</span><span aria-hidden="true">★★★★★</span></div>
+        <small>${reviewSummary.count || 0} published reviews</small>
+      </div>
+    </header>
+    ${renderReviewMoments(moments)}
+    <div class="public-review-grid">${cards || '<p class="review-empty">No published reviews yet. You can be the first to share your journey.</p>'}</div>
+    <section class="review-form-section">
+      <div><p class="section-kicker">Your journey, in your words</p><h2>Share a traveller review.</h2><p>Reviews are checked by our team before they appear publicly. The month and year are recorded automatically when you submit.</p></div>
+      <form class="review-form" id="reviewForm">
+        <label>Name<input name="name" maxlength="100" required autocomplete="name"></label>
+        <label>Phone number<input name="phone" type="tel" maxlength="50" required autocomplete="tel"></label>
+        <label class="full">Email address <span>(optional)</span><input name="email" type="email" maxlength="254" autocomplete="email"></label>
+        <label class="full">Place you travelled<input name="place" maxlength="180" required placeholder="e.g. Ladakh"></label>
+        <fieldset class="rating-field full"><legend>Your rating</legend>
+          ${[1, 2, 3, 4, 5].map(rating => `<label><input type="radio" name="rating" value="${rating}" ${rating === 5 ? 'checked' : ''} required><span aria-label="${rating} star${rating > 1 ? 's' : ''}">${'★'.repeat(rating)}</span></label>`).join('')}
+        </fieldset>
+        <label class="full">Your review<textarea name="comment" rows="5" maxlength="5000" required placeholder="Tell us what made your journey memorable..."></textarea></label>
+        <button class="site-button site-button-orange" type="submit">Submit review <span>↗</span></button>
+        <span id="reviewMsg" role="status" aria-live="polite"></span>
+      </form>
+    </section>
+  </section>`;
+}
+
+function renderReviewMoments(section) {
+  const moments = parseItems(section?.content).filter(item => item.image).slice(0, 3);
+  if (!moments.length) return '';
+  return `<section class="review-traveller-gallery" aria-label="${escapeHtml(section.title || 'Traveller moments')}">
+    ${moments.map((item, index) => `<figure>
+      <img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.title || 'Traveller journey moment')}" loading="lazy">
+      <figcaption>${escapeHtml(item.title || `Journey moment ${index + 1}`)}</figcaption>
+    </figure>`).join('')}
+  </section>`;
+}
+
+function renderBlogPage(sections, hero) {
+  const story = sectionOf(sections, 'text');
+  const paragraphs = (story?.content || '').split(/\r?\n\s*\r?\n/).map(value => value.trim()).filter(Boolean);
+  const copy = paragraphs.length
+    ? paragraphs.map(paragraph => `<p>${escapeHtml(paragraph)}</p>`).join('')
+    : '<p>We are gathering field notes, local voices, and thoughtful guides to the places that make a journey linger. Our journal is coming soon.</p>';
+  return `${renderBanner(hero, currentPage.title)}
+    <section class="content-section blog-coming-soon">
+      <div class="blog-coming-copy">
+        <p class="section-kicker">Field notes · Coming soon</p>
+        <h2>${displayTitle(story?.title || 'Stories are on their way.')}</h2>
+        ${copy}
+        <a class="site-button site-button-orange" href="/destinations">Explore journeys <span>→</span></a>
+      </div>
+    </section>`;
 }
 
 function renderGenericPage(page, sections, hero) {
@@ -401,8 +552,8 @@ function contactForm() {
     <label>Email address<input name="email" type="email" maxlength="254" required autocomplete="email" placeholder="you@example.com"></label>
     <label>Phone / WhatsApp<input name="phone" type="tel" maxlength="50" autocomplete="tel" placeholder="+91"></label>
     <label>Desired expedition<input name="expedition" maxlength="150" value="${escapeHtml(expedition)}" placeholder="Where would you like to go?"></label>
-    <label>Month of travel<input name="travelMonth" maxlength="40" placeholder="e.g. September 2026"></label>
-    <label>Group size<input name="groupSize" maxlength="30" placeholder="Number of travellers"></label>
+    <label>Month of travel<select name="travelMonth"><option value="">Select a month</option>${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'].map(month => `<option value="${month}">${month}</option>`).join('')}</select></label>
+    <label>Group size<select name="groupSize"><option value="">Select group size</option>${Array.from({ length: 10 }, (_, index) => `<option value="${index + 1}">${index + 1}</option>`).join('')}<option value="More than 10">More than 10</option></select></label>
     <label class="full">Tell us about the journey you dream of<textarea name="details" rows="4" maxlength="9000" required placeholder="Altitude comfort, interests, special occasions..."></textarea></label>
     <button class="site-button site-button-orange" type="submit">Send enquiry <span>↗</span></button>
     <span id="contactMsg" role="status" aria-live="polite"></span>
@@ -440,6 +591,36 @@ function wireContactForm() {
     } finally {
       button.disabled = false;
       button.innerHTML = 'Send enquiry <span>↗</span>';
+    }
+  });
+}
+
+function wireReviewForm() {
+  const form = $('#reviewForm');
+  if (!form) return;
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = form.querySelector('button[type="submit"]');
+    const status = $('#reviewMsg');
+    const values = Object.fromEntries(new FormData(form));
+    button.disabled = true;
+    button.textContent = 'Submitting…';
+    try {
+      const response = await fetch(`${API}/api/reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(values),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || 'Unable to submit your review.');
+      status.textContent = result.message;
+      form.reset();
+      form.querySelector('input[name="rating"][value="5"]').checked = true;
+    } catch (error) {
+      status.textContent = error.message || 'Unable to submit your review.';
+    } finally {
+      button.disabled = false;
+      button.innerHTML = 'Submit review <span>↗</span>';
     }
   });
 }

@@ -211,6 +211,72 @@ async function initDb() {
       );
       console.log('[DB] Expedition site redesign content is ready');
     }
+    const managementMigrationName = 'vasudhaiva-site-management-v1';
+    const managementMigration = await client.query(
+      'SELECT 1 FROM app_migrations WHERE migration_name = $1',
+      [managementMigrationName]
+    );
+    if (managementMigration.rowCount === 0) {
+      const managementSql = fs.readFileSync(path.join(__dirname, 'db', 'site-management.sql'), 'utf8');
+      await client.query(managementSql);
+      await client.query(
+        'INSERT INTO app_migrations (migration_name) VALUES ($1)',
+        [managementMigrationName]
+      );
+      console.log('[DB] Site management and customer reviews are ready');
+    }
+    const reviewUpdatesMigrationName = 'vasudhaiva-review-live-updates-v1';
+    const reviewUpdatesMigration = await client.query(
+      'SELECT 1 FROM app_migrations WHERE migration_name = $1',
+      [reviewUpdatesMigrationName]
+    );
+    if (reviewUpdatesMigration.rowCount === 0) {
+      const reviewUpdatesSql = fs.readFileSync(path.join(__dirname, 'db', 'review-live-updates.sql'), 'utf8');
+      await client.query(reviewUpdatesSql);
+      await client.query(
+        'INSERT INTO app_migrations (migration_name) VALUES ($1)',
+        [reviewUpdatesMigrationName]
+      );
+    }
+    const adminWorkflowMigrationName = 'vasudhaiva-admin-workflow-v1';
+    const adminWorkflowMigration = await client.query(
+      'SELECT 1 FROM app_migrations WHERE migration_name = $1',
+      [adminWorkflowMigrationName]
+    );
+    if (adminWorkflowMigration.rowCount === 0) {
+      const adminWorkflowSql = fs.readFileSync(path.join(__dirname, 'db', 'admin-workflow.sql'), 'utf8');
+      await client.query(adminWorkflowSql);
+      await client.query(
+        'INSERT INTO app_migrations (migration_name) VALUES ($1)',
+        [adminWorkflowMigrationName]
+      );
+    }
+    const contactActionsMigrationName = 'vasudhaiva-contact-actions-v1';
+    const contactActionsMigration = await client.query(
+      'SELECT 1 FROM app_migrations WHERE migration_name = $1',
+      [contactActionsMigrationName]
+    );
+    if (contactActionsMigration.rowCount === 0) {
+      const contactActionsSql = fs.readFileSync(path.join(__dirname, 'db', 'contact-actions.sql'), 'utf8');
+      await client.query(contactActionsSql);
+      await client.query(
+        'INSERT INTO app_migrations (migration_name) VALUES ($1)',
+        [contactActionsMigrationName]
+      );
+    }
+    const websiteEnhancementsMigrationName = 'vasudhaiva-website-enhancements-v1';
+    const websiteEnhancementsMigration = await client.query(
+      'SELECT 1 FROM app_migrations WHERE migration_name = $1',
+      [websiteEnhancementsMigrationName]
+    );
+    if (websiteEnhancementsMigration.rowCount === 0) {
+      const websiteEnhancementsSql = fs.readFileSync(path.join(__dirname, 'db', 'website-enhancements.sql'), 'utf8');
+      await client.query(websiteEnhancementsSql);
+      await client.query(
+        'INSERT INTO app_migrations (migration_name) VALUES ($1)',
+        [websiteEnhancementsMigrationName]
+      );
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -255,7 +321,8 @@ app.get('/api/version', async (_req, res) => {
         (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM pages),
         (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM sections),
         (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM navbar_items),
-        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(uploaded_at)::text, '') FROM media)
+        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(uploaded_at)::text, '') FROM media),
+        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM customer_reviews WHERE is_visible = TRUE)
       )) AS revision
     `);
     res.setHeader('Cache-Control', 'no-store');
@@ -321,6 +388,58 @@ app.get('/api/media', async (_req, res) => {
     res.json({ success: true, media: rows });
   } catch (e) {
     sendPublicError(res, e);
+  }
+});
+
+app.get('/api/reviews', async (_req, res) => {
+  try {
+    const [reviews, summary] = await Promise.all([
+      query(
+        `SELECT id, name, review_month, review_year, place, rating, comment, created_at
+         FROM customer_reviews
+         WHERE is_visible = TRUE
+         ORDER BY created_at DESC, id DESC`
+      ),
+      query(
+        `SELECT COUNT(*)::INTEGER AS count,
+                COALESCE(ROUND(AVG(rating)::NUMERIC, 1), 0)::NUMERIC(2, 1) AS average
+         FROM customer_reviews
+         WHERE is_visible = TRUE`
+      ),
+    ]);
+    res.json({ success: true, reviews, summary: summary[0] });
+  } catch (error) {
+    sendPublicError(res, error);
+  }
+});
+
+app.post('/api/reviews', (req, res, next) => {
+  const origin = req.get('origin');
+  if (origin && origin !== `${req.protocol}://${req.get('host')}`) {
+    return res.status(403).json({ success: false, error: 'Cross-origin submissions are not allowed.' });
+  }
+  next();
+}, async (req, res) => {
+  try {
+    const { name, phone, email, place, rating, comment } = req.body || {};
+    const normalizedEmail = typeof email === 'string' ? email.trim() : '';
+    const normalizedRating = Number(rating);
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 100 ||
+        typeof phone !== 'string' || phone.trim().length < 5 || phone.trim().length > 50 ||
+        (normalizedEmail && (normalizedEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail))) ||
+        typeof place !== 'string' || !place.trim() || place.trim().length > 180 ||
+        !Number.isInteger(normalizedRating) || normalizedRating < 1 || normalizedRating > 5 ||
+        typeof comment !== 'string' || !comment.trim() || comment.trim().length > 5000) {
+      return res.status(400).json({ success: false, error: 'Enter your name, phone, place, a 1–5 star rating and a comment. Email is optional.' });
+    }
+    await query(
+      `INSERT INTO customer_reviews (name, phone, email, place, rating, comment)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [name.trim(), phone.trim(), normalizedEmail || null, place.trim(), normalizedRating, comment.trim()]
+    );
+    res.status(201).json({ success: true, message: 'Thank you. Your review has been sent for approval.' });
+  } catch (error) {
+    sendPublicError(res, error);
   }
 });
 
@@ -463,6 +582,7 @@ app.get('/admin/api/stats', requireAdmin, async (_req, res) => {
     const sections = await query('SELECT COUNT(*) AS c FROM sections');
     const media = await query('SELECT COUNT(*) AS c FROM media');
     const contacts = await query("SELECT COUNT(*) AS c FROM contact_messages WHERE status='unsolved'");
+    const reviews = await query('SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE is_visible = FALSE) AS pending FROM customer_reviews');
     res.json({
       success: true,
       stats: {
@@ -470,6 +590,8 @@ app.get('/admin/api/stats', requireAdmin, async (_req, res) => {
         sections: parseInt(sections[0].c, 10),
         media: parseInt(media[0].c, 10),
         unsolved_contacts: parseInt(contacts[0].c, 10),
+        reviews: parseInt(reviews[0].total, 10),
+        pending_reviews: parseInt(reviews[0].pending, 10),
       },
     });
   } catch (e) {
@@ -487,11 +609,53 @@ app.get('/admin/api/settings', requireAdmin, async (_req, res) => {
   }
 });
 
+function isValidSocialSetting(key, value) {
+  if (!key.startsWith('social_') || !key.endsWith('_url') || value === '') return true;
+  if (key === 'social_email_url') return /^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(value);
+  if (key === 'social_phone_url') return /^tel:\+?[\d().\-\s]+$/i.test(value);
+  const allowedHosts = {
+    social_instagram_url: new Set(['instagram.com', 'www.instagram.com']),
+    social_facebook_url: new Set(['facebook.com', 'www.facebook.com', 'm.facebook.com', 'fb.com', 'www.fb.com']),
+    social_whatsapp_url: new Set(['wa.me', 'www.whatsapp.com', 'api.whatsapp.com']),
+  };
+  if (!allowedHosts[key]) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && allowedHosts[key].has(url.hostname.toLowerCase()) && url.pathname !== '/';
+  } catch {
+    return false;
+  }
+}
+
 app.put('/admin/api/settings/:key', requireAdmin, async (req, res) => {
   try {
-    const { setting_value } = req.body;
+    let { setting_value } = req.body;
     if (typeof setting_value !== 'string' || req.params.key.length > 100) {
       return res.status(400).json({ success: false, error: 'A setting value is required.' });
+    }
+    setting_value = setting_value.trim();
+    if (req.params.key === 'social_links_order') {
+      const order = setting_value.split(',').map(value => value.trim());
+      const allowed = new Set(['instagram', 'facebook', 'whatsapp', 'email', 'phone']);
+      if (order.length !== allowed.size || new Set(order).size !== allowed.size ||
+          order.some(value => !allowed.has(value))) {
+        return res.status(400).json({ success: false, error: 'Choose each social/contact icon once to set its order.' });
+      }
+    }
+    if (req.params.key === 'contact_email' && setting_value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(setting_value)) {
+      return res.status(400).json({ success: false, error: 'Enter a valid contact email address.' });
+    }
+    if (['contact_phone', 'contact_phone_2', 'contact_phone_3'].includes(req.params.key) && setting_value) {
+      const digits = setting_value.replace(/\D/g, '');
+      if (!/^\+?[\d().\-\s]+$/.test(setting_value) || digits.length < 5 || digits.length > 20) {
+        return res.status(400).json({ success: false, error: 'Enter a valid phone number, including country code if needed.' });
+      }
+    }
+    if (req.params.key === 'social_email_url' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(setting_value)) {
+      setting_value = `mailto:${setting_value}`;
+    }
+    if (!isValidSocialSetting(req.params.key, setting_value)) {
+      return res.status(400).json({ success: false, error: 'Enter a valid link for this social or contact icon.' });
     }
     await query(
       `INSERT INTO site_settings (setting_key, setting_value, updated_at)
@@ -517,17 +681,20 @@ async function syncPageMenu(page) {
     await query('UPDATE navbar_items SET is_visible = FALSE, updated_at = NOW() WHERE page_id = $1', [page.id]);
   } else if (rows.length) {
     await query(
-      'UPDATE navbar_items SET label = $1, url = $2, is_visible = TRUE, sort_order = $3, updated_at = NOW() WHERE id = $4',
-      [page.title, url, page.navbar_order, rows[0].id]
+      'UPDATE navbar_items SET label = $1, url = $2, is_visible = TRUE, updated_at = NOW() WHERE id = $3',
+      [page.title, url, rows[0].id]
     );
     if (rows.length > 1) {
       await query('UPDATE navbar_items SET is_visible = FALSE, updated_at = NOW() WHERE page_id = $1 AND id <> $2', [page.id, rows[0].id]);
     }
   } else {
+    const nextOrder = await query('SELECT COALESCE(MAX(sort_order), 0) + 1 AS value FROM navbar_items');
+    const order = Number(nextOrder[0].value);
     await query(
       'INSERT INTO navbar_items (page_id, label, url, is_visible, sort_order) VALUES ($1, $2, $3, TRUE, $4)',
-      [page.id, page.title, url, page.navbar_order]
+      [page.id, page.title, url, order]
     );
+    await query('UPDATE pages SET navbar_order = $1 WHERE id = $2', [order, page.id]);
   }
 }
 
@@ -614,14 +781,12 @@ const SECTION_TYPES = new Set([
 function validSectionInput(body) {
   if (!body || typeof body !== 'object') return null;
   const pageId = Number(body.page_id);
-  const sortOrder = Number(body.sort_order);
   const sectionType = typeof body.section_type === 'string' ? body.section_type : '';
   const title = typeof body.title === 'string' ? body.title.trim() : '';
   const content = typeof body.content === 'string' ? body.content : '';
   const mediaUrl = typeof body.media_url === 'string' ? body.media_url.trim() : '';
   if (!Number.isInteger(pageId) || pageId < 1 || !SECTION_TYPES.has(sectionType) ||
-      title.length > 200 || content.length > 50000 ||
-      !Number.isInteger(sortOrder) || sortOrder < 0 || !isSafeMediaUrl(mediaUrl)) {
+      title.length > 200 || content.length > 50000 || !isSafeMediaUrl(mediaUrl)) {
     return null;
   }
   return {
@@ -631,7 +796,6 @@ function validSectionInput(body) {
     content,
     media_url: mediaUrl,
     is_visible: body.is_visible !== false,
-    sort_order: sortOrder,
   };
 }
 
@@ -662,35 +826,134 @@ app.get('/admin/api/sections', requireAdmin, async (req, res) => {
 });
 
 app.post('/admin/api/sections', requireAdmin, async (req, res) => {
+  let client;
   try {
     const section = validSectionInput(req.body);
     if (!section) return res.status(400).json({ success: false, error: 'Enter valid section content and ordering.' });
-    const row = await query(
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('vasudhaiva-section-order'))");
+    const page = await client.query('SELECT 1 FROM pages WHERE id = $1', [section.page_id]);
+    if (!page.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ success: false, error: 'Select a valid page.' });
+    }
+    const nextOrder = await client.query(
+      'SELECT COALESCE(MAX(sort_order), 0) + 1 AS value FROM sections WHERE page_id = $1',
+      [section.page_id]
+    );
+    const row = await client.query(
       `INSERT INTO sections (page_id, section_type, title, content, media_url, is_visible, sort_order)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [section.page_id, section.section_type, section.title, section.content, section.media_url, section.is_visible, section.sort_order]
+      [section.page_id, section.section_type, section.title, section.content, section.media_url, section.is_visible, Number(nextOrder.rows[0].value)]
     );
-    res.json({ success: true, section: row[0] });
+    await client.query('COMMIT');
+    res.json({ success: true, section: row.rows[0] });
   } catch (e) {
+    if (client) await client.query('ROLLBACK');
     res.status(500).json({ success: false, error: e.message });
+  } finally {
+    if (client) client.release();
   }
 });
 
 app.put('/admin/api/sections/:id', requireAdmin, async (req, res) => {
+  let client;
   try {
     const section = validSectionInput(req.body);
     if (!section || !/^\d+$/.test(req.params.id)) {
       return res.status(400).json({ success: false, error: 'Enter valid section content and ordering.' });
     }
-    const rows = await query(
-      `UPDATE sections SET page_id=$1, section_type=$2, title=$3, content=$4, media_url=$5, is_visible=$6, sort_order=$7, updated_at=NOW()
-       WHERE id=$8 RETURNING id`,
-      [section.page_id, section.section_type, section.title, section.content, section.media_url, section.is_visible, section.sort_order, req.params.id]
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('vasudhaiva-section-order'))");
+    const current = await client.query(
+      'SELECT page_id, sort_order FROM sections WHERE id = $1 FOR UPDATE',
+      [req.params.id]
     );
-    if (!rows.length) return res.status(404).json({ success: false, error: 'Section not found.' });
+    if (!current.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: 'Section not found.' });
+    }
+    const page = await client.query('SELECT 1 FROM pages WHERE id = $1', [section.page_id]);
+    if (!page.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ success: false, error: 'Select a valid page.' });
+    }
+    let order = Number(current.rows[0].sort_order);
+    if (Number(current.rows[0].page_id) !== section.page_id) {
+      const nextOrder = await client.query(
+        'SELECT COALESCE(MAX(sort_order), 0) + 1 AS value FROM sections WHERE page_id = $1',
+        [section.page_id]
+      );
+      order = Number(nextOrder.rows[0].value);
+    }
+    await client.query(
+      `UPDATE sections SET page_id=$1, section_type=$2, title=$3, content=$4, media_url=$5, is_visible=$6, sort_order=$7, updated_at=NOW()
+       WHERE id=$8`,
+      [section.page_id, section.section_type, section.title, section.content, section.media_url, section.is_visible, order, req.params.id]
+    );
+    await client.query('COMMIT');
     res.json({ success: true });
   } catch (e) {
+    if (client) await client.query('ROLLBACK');
     res.status(500).json({ success: false, error: e.message });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+app.post('/admin/api/sections/:id/move', requireAdmin, async (req, res) => {
+  const { direction } = req.body || {};
+  if (!/^\d+$/.test(req.params.id) || !['up', 'down'].includes(direction)) {
+    return res.status(400).json({ success: false, error: 'Choose a valid section and direction.' });
+  }
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('vasudhaiva-section-order'))");
+    const currentResult = await client.query(
+      'SELECT id, page_id, sort_order FROM sections WHERE id = $1 FOR UPDATE',
+      [req.params.id]
+    );
+    if (!currentResult.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: 'Section not found.' });
+    }
+    const current = currentResult.rows[0];
+    const comparison = direction === 'up' ? '<' : '>';
+    const ordering = direction === 'up' ? 'DESC' : 'ASC';
+    const neighborResult = await client.query(
+      `SELECT id, sort_order FROM sections
+       WHERE page_id = $1 AND sort_order ${comparison} $2
+       ORDER BY sort_order ${ordering}, id ${ordering}
+       LIMIT 1 FOR UPDATE`,
+      [current.page_id, current.sort_order]
+    );
+    if (neighborResult.rowCount) {
+      const neighbor = neighborResult.rows[0];
+      const maximum = await client.query(
+        'SELECT COALESCE(MAX(sort_order), 0) + 1 AS value FROM sections WHERE page_id = $1',
+        [current.page_id]
+      );
+      await client.query('UPDATE sections SET sort_order = $1 WHERE id = $2', [Number(maximum.rows[0].value), current.id]);
+      await client.query(
+        'UPDATE sections SET sort_order = $1, updated_at = NOW() WHERE id = $2',
+        [current.sort_order, neighbor.id]
+      );
+      await client.query(
+        'UPDATE sections SET sort_order = $1, updated_at = NOW() WHERE id = $2',
+        [neighbor.sort_order, current.id]
+      );
+    }
+    await client.query('COMMIT');
+    res.json({ success: true });
+  } catch (e) {
+    if (client) await client.query('ROLLBACK');
+    res.status(500).json({ success: false, error: e.message });
+  } finally {
+    if (client) client.release();
   }
 });
 
@@ -705,13 +968,13 @@ app.delete('/admin/api/sections/:id', requireAdmin, async (req, res) => {
 });
 
 // ----- Media -----
-const allowedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const allowedImageTypes = new Set(['image/jpeg', 'image/png']);
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 4 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, cb) => {
     if (!allowedImageTypes.has(file.mimetype)) {
-      return cb(new Error('Upload a JPEG, PNG, WebP or GIF image.'));
+      return cb(new Error('Upload a JPG, JPEG or PNG image.'));
     }
     cb(null, true);
   },
@@ -720,8 +983,6 @@ const upload = multer({
 function detectImageType(buffer) {
   if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
   if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
-  if (buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
-  if (buffer.length >= 6 && ['GIF87a', 'GIF89a'].includes(buffer.toString('ascii', 0, 6))) return 'image/gif';
   return '';
 }
 
@@ -731,7 +992,7 @@ app.get('/api/media/:id/image', async (req, res) => {
     const rows = await query('SELECT content_type, image_data FROM media WHERE id = $1 LIMIT 1', [req.params.id]);
     if (!rows.length || !rows[0].image_data) return res.status(404).end();
     res.setHeader('Content-Type', rows[0].content_type || 'application/octet-stream');
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Cache-Control', 'no-cache');
     res.end(rows[0].image_data);
   } catch (error) {
     console.error('[Media] Image retrieval failed:', error);
@@ -742,7 +1003,12 @@ app.get('/api/media/:id/image', async (req, res) => {
 app.get('/admin/api/media', requireAdmin, async (_req, res) => {
   try {
     const rows = await query(
-      'SELECT id, filename, url, alt_text, content_type, uploaded_at FROM media ORDER BY uploaded_at DESC'
+      `SELECT m.id, m.filename, m.url, m.alt_text, m.content_type, m.uploaded_at,
+              p.title AS page_title, s.title AS section_title
+       FROM media m
+       LEFT JOIN pages p ON p.slug = m.page_slug
+       LEFT JOIN sections s ON s.id = m.section_id
+       ORDER BY p.navbar_order NULLS LAST, s.sort_order NULLS LAST, m.uploaded_at DESC`
     );
     res.json({ success: true, media: rows });
   } catch (e) {
@@ -757,14 +1023,23 @@ app.post('/admin/api/media', requireAdmin, upload.single('file'), async (req, re
     if (!contentType || contentType !== req.file.mimetype) {
       return res.status(400).json({ success: false, error: 'The uploaded file is not a supported image.' });
     }
-    const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' }[contentType];
+    const ext = { 'image/jpeg': '.jpg', 'image/png': '.png' }[contentType];
     const filename = `${uuidv4()}${ext}`;
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       const inserted = await client.query(
-        'INSERT INTO media (filename, url, alt_text, content_type, image_data) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-        [filename, '', typeof req.body.alt_text === 'string' ? req.body.alt_text.slice(0, 255) : '', contentType, req.file.buffer]
+        `INSERT INTO media (filename, url, alt_text, content_type, image_data, page_slug, section_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+        [
+          filename,
+          '',
+          typeof req.body.alt_text === 'string' ? req.body.alt_text.slice(0, 255) : '',
+          contentType,
+          req.file.buffer,
+          typeof req.body.page_slug === 'string' && req.body.page_slug ? req.body.page_slug : null,
+          /^\d+$/.test(String(req.body.section_id || '')) ? Number(req.body.section_id) : null,
+        ]
       );
       const id = inserted.rows[0].id;
       const url = `/api/media/${id}/image`;
@@ -783,6 +1058,66 @@ app.post('/admin/api/media', requireAdmin, upload.single('file'), async (req, re
   }
 });
 
+app.put('/admin/api/media/:id', requireAdmin, upload.single('file'), async (req, res) => {
+  try {
+    const { filename, alt_text } = req.body || {};
+    if (!/^\d+$/.test(req.params.id) ||
+        typeof filename !== 'string' || !filename.trim() || filename.trim().length > 255 ||
+        typeof alt_text !== 'string' || alt_text.length > 255) {
+      return res.status(400).json({ success: false, error: 'Enter a valid filename and alt text.' });
+    }
+    const contentType = req.file ? detectImageType(req.file.buffer) : '';
+    if (req.file && (!contentType || contentType !== req.file.mimetype)) {
+      return res.status(400).json({ success: false, error: 'The uploaded file is not a supported image.' });
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const existing = await client.query('SELECT url FROM media WHERE id = $1 FOR UPDATE', [req.params.id]);
+      if (!existing.rowCount) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ success: false, error: 'Image not found.' });
+      }
+      const oldUrl = existing.rows[0].url;
+      const newUrl = req.file ? `/api/media/${req.params.id}/image` : oldUrl;
+      await client.query(
+        `UPDATE media
+         SET filename = $1, alt_text = $2, url = $3,
+             content_type = COALESCE($4, content_type),
+             image_data = COALESCE($5, image_data),
+             uploaded_at = CASE WHEN $5 IS NULL THEN uploaded_at ELSE NOW() END
+         WHERE id = $6`,
+        [filename.trim(), alt_text.trim(), newUrl, contentType || null, req.file ? req.file.buffer : null, req.params.id]
+      );
+      if (req.file && oldUrl !== newUrl) {
+        await client.query(
+          'UPDATE sections SET media_url = $1, updated_at = NOW() WHERE media_url = $2',
+          [newUrl, oldUrl]
+        );
+        await client.query(
+          `UPDATE sections SET content = replace(content, $1, $2), updated_at = NOW()
+           WHERE position($1 IN content) > 0`,
+          [oldUrl, newUrl]
+        );
+        await client.query(
+          `UPDATE site_settings SET setting_value = $1, updated_at = NOW()
+           WHERE setting_key = 'logo_url' AND setting_value = $2`,
+          [newUrl, oldUrl]
+        );
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 app.delete('/admin/api/media/:id', requireAdmin, async (req, res) => {
   try {
     if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid media ID.' });
@@ -795,6 +1130,44 @@ app.delete('/admin/api/media/:id', requireAdmin, async (req, res) => {
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+app.get('/admin/api/reviews', requireAdmin, async (_req, res) => {
+  try {
+    const rows = await query(
+      'SELECT * FROM customer_reviews ORDER BY created_at DESC, id DESC'
+    );
+    res.json({ success: true, reviews: rows });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.patch('/admin/api/reviews/:id', requireAdmin, async (req, res) => {
+  try {
+    if (!/^\d+$/.test(req.params.id) || typeof req.body?.is_visible !== 'boolean') {
+      return res.status(400).json({ success: false, error: 'Choose whether this review should be displayed.' });
+    }
+    const rows = await query(
+      'UPDATE customer_reviews SET is_visible = $1, updated_at = NOW() WHERE id = $2 RETURNING id',
+      [req.body.is_visible, req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ success: false, error: 'Review not found.' });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.delete('/admin/api/reviews/:id', requireAdmin, async (req, res) => {
+  try {
+    if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid review ID.' });
+    const rows = await query('DELETE FROM customer_reviews WHERE id = $1 RETURNING id', [req.params.id]);
+    if (!rows.length) return res.status(404).json({ success: false, error: 'Review not found.' });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -821,18 +1194,29 @@ app.get('/admin/api/navbar', requireAdmin, async (_req, res) => {
 
 app.post('/admin/api/navbar', requireAdmin, async (req, res) => {
   try {
-    const { label, url, is_visible, sort_order } = req.body;
-    const order = Number(sort_order);
+    const { label, url, is_visible } = req.body;
     if (typeof label !== 'string' || !label.trim() || label.trim().length > 100 ||
-        !isSafeNavUrl(url || '') || !Number.isInteger(order) || order < 0) {
-      return res.status(400).json({ success: false, error: 'Enter a valid menu label, link and order.' });
+        !isSafeNavUrl(url || '')) {
+      return res.status(400).json({ success: false, error: 'Enter a valid menu label and link.' });
     }
-    const row = await query(
-      `INSERT INTO navbar_items (label, url, is_visible, sort_order)
-       VALUES ($1, $2, $3, $4) RETURNING *`,
-      [label.trim(), url || '', is_visible !== false, order]
-    );
-    res.json({ success: true, item: row[0] });
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('vasudhaiva-navbar-order'))");
+      const nextOrder = await client.query('SELECT COALESCE(MAX(sort_order), 0) + 1 AS value FROM navbar_items');
+      const row = await client.query(
+        `INSERT INTO navbar_items (label, url, is_visible, sort_order)
+         VALUES ($1, $2, $3, $4) RETURNING *`,
+        [label.trim(), url || '', is_visible !== false, Number(nextOrder.rows[0].value)]
+      );
+      await client.query('COMMIT');
+      res.json({ success: true, item: row.rows[0] });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
   }
@@ -840,19 +1224,70 @@ app.post('/admin/api/navbar', requireAdmin, async (req, res) => {
 
 app.put('/admin/api/navbar/:id', requireAdmin, async (req, res) => {
   try {
-    const { label, url, is_visible, sort_order } = req.body;
-    const order = Number(sort_order);
+    const { label, url, is_visible } = req.body;
     if (!/^\d+$/.test(req.params.id) || typeof label !== 'string' || !label.trim() ||
-        label.trim().length > 100 || !isSafeNavUrl(url || '') || !Number.isInteger(order) || order < 0) {
-      return res.status(400).json({ success: false, error: 'Enter a valid menu label, link and order.' });
+        label.trim().length > 100 || !isSafeNavUrl(url || '')) {
+      return res.status(400).json({ success: false, error: 'Enter a valid menu label and link.' });
     }
     await query(
-      `UPDATE navbar_items SET label=$1, url=$2, is_visible=$3, sort_order=$4, updated_at=NOW() WHERE id=$5`,
-      [label.trim(), url || '', is_visible !== false, order, req.params.id]
+      `UPDATE navbar_items SET label=$1, url=$2, is_visible=$3, updated_at=NOW() WHERE id=$4`,
+      [label.trim(), url || '', is_visible !== false, req.params.id]
     );
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+app.post('/admin/api/navbar/:id/move', requireAdmin, async (req, res) => {
+  const { direction } = req.body || {};
+  if (!/^\d+$/.test(req.params.id) || !['up', 'down'].includes(direction)) {
+    return res.status(400).json({ success: false, error: 'Choose a valid menu item and direction.' });
+  }
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('vasudhaiva-navbar-order'))");
+    const currentResult = await client.query(
+      'SELECT id, page_id, sort_order FROM navbar_items WHERE id = $1 FOR UPDATE',
+      [req.params.id]
+    );
+    if (!currentResult.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: 'Menu item not found.' });
+    }
+    const current = currentResult.rows[0];
+    const comparison = direction === 'up' ? '<' : '>';
+    const ordering = direction === 'up' ? 'DESC' : 'ASC';
+    const neighborResult = await client.query(
+      `SELECT id, page_id, sort_order FROM navbar_items
+       WHERE sort_order ${comparison} $1
+       ORDER BY sort_order ${ordering}, id ${ordering}
+       LIMIT 1 FOR UPDATE`,
+      [current.sort_order]
+    );
+    if (neighborResult.rowCount) {
+      const neighbor = neighborResult.rows[0];
+      const maximum = await client.query('SELECT COALESCE(MAX(sort_order), 0) + 1 AS value FROM navbar_items');
+      const temporaryOrder = Number(maximum.rows[0].value);
+      await client.query('UPDATE navbar_items SET sort_order = $1 WHERE id = $2', [temporaryOrder, current.id]);
+      await client.query('UPDATE navbar_items SET sort_order = $1, updated_at = NOW() WHERE id = $2', [current.sort_order, neighbor.id]);
+      await client.query('UPDATE navbar_items SET sort_order = $1, updated_at = NOW() WHERE id = $2', [neighbor.sort_order, current.id]);
+      if (current.page_id) {
+        await client.query('UPDATE pages SET navbar_order = $1, updated_at = NOW() WHERE id = $2', [neighbor.sort_order, current.page_id]);
+      }
+      if (neighbor.page_id) {
+        await client.query('UPDATE pages SET navbar_order = $1, updated_at = NOW() WHERE id = $2', [current.sort_order, neighbor.page_id]);
+      }
+    }
+    await client.query('COMMIT');
+    res.json({ success: true });
+  } catch (error) {
+    if (client) await client.query('ROLLBACK');
+    res.status(500).json({ success: false, error: error.message });
+  } finally {
+    if (client) client.release();
   }
 });
 
@@ -892,10 +1327,21 @@ app.patch('/admin/api/contacts/:id', requireAdmin, async (req, res) => {
   }
 });
 
+app.delete('/admin/api/contacts/:id', requireAdmin, async (req, res) => {
+  try {
+    if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid message ID.' });
+    const rows = await query('DELETE FROM contact_messages WHERE id = $1 RETURNING id', [req.params.id]);
+    if (!rows.length) return res.status(404).json({ success: false, error: 'Contact message not found.' });
+    res.json({ success: true });
+  } catch (e) {
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   console.error('[HTTP] Request failed:', error);
-  const isUploadError = error instanceof multer.MulterError || /upload a jpeg|supported image/i.test(error.message || '');
+  const isUploadError = error instanceof multer.MulterError || /upload a jpg|supported image/i.test(error.message || '');
   const status = error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE' ? 413 : (isUploadError ? 400 : 500);
   res.status(status).json({
     success: false,

@@ -7,8 +7,8 @@ INSERT INTO site_settings (setting_key, setting_value) VALUES
   ('footer_company_title', 'Company'),
   ('footer_contact_title', 'Contact'),
   ('footer_credit', 'Travel well. Connect deeply.'),
-  ('contact_email', ''),
-  ('contact_phone', ''),
+  ('contact_email', 'info@vasudhaivatourism.com'),
+  ('contact_phone', '+91 8584071770'),
   ('address', '')
 ON CONFLICT (setting_key) DO NOTHING;
 
@@ -23,8 +23,8 @@ UPDATE site_settings
 SET setting_value = CASE setting_key
   WHEN 'site_tagline' THEN 'Meaningful journeys. A world of connection.'
   WHEN 'logo_url' THEN '/assets/vasudhaiva-logo.png'
-  WHEN 'contact_email' THEN ''
-  WHEN 'contact_phone' THEN ''
+  WHEN 'contact_email' THEN 'info@vasudhaivatourism.com'
+  WHEN 'contact_phone' THEN '+91 8584071770'
   WHEN 'address' THEN ''
 END,
 updated_at = NOW()

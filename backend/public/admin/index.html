@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Admin Panel — Vasudhaiva Tourism</title>
   <link rel="icon" href="/assets/vasudhaiva-logo.png">
+  <link rel="stylesheet" href="/assets/site.css">
   <link rel="stylesheet" href="css/style.css">
 </head>
-<body>
+<body class="expedition-site admin-site">
 
   <!-- Login screen (shown until authenticated) -->
   <div id="loginScreen">
@@ -16,7 +17,7 @@
         <img src="/assets/vasudhaiva-logo.png" alt="">
         <span>Vasudhaiva Tourism</span>
       </div>
-      <h2>Admin Login</h2>
+      <h2>Verified Member Portal</h2>
       <p>Enter the administrator password to manage the website.</p>
       <div id="loginError" style="color:#dc2626;font-size:0.85rem;margin-bottom:12px;min-height:20px;display:none;"></div>
       <form id="adminLoginForm">
@@ -45,10 +46,11 @@
         <button type="button" class="nav-item" data-section="media">Media Library</button>
         <button type="button" class="nav-item" data-section="navbar">Navbar Menu</button>
         <button type="button" class="nav-item" data-section="contacts">Contact Messages</button>
+        <button type="button" class="nav-item" data-section="reviews">Traveller Reviews</button>
       </div>
       <div class="admin-nav-actions">
-        <a href="/" class="btn btn-outline" style="padding:6px 14px;font-size:0.85rem;">View Website</a>
-        <button class="btn btn-primary" id="logoutBtn" style="padding:6px 14px;font-size:0.85rem;">Logout</button>
+        <a href="/" class="btn btn-outline">View Website</a>
+        <button class="btn btn-primary" id="logoutBtn">Logout</button>
       </div>
     </nav>
 
@@ -59,11 +61,12 @@
       </header>
 
       <!-- Stats -->
-      <div class="stats-grid" id="stats" style="display:none;">
+      <div class="stats-grid" id="stats" hidden>
         <div class="stat-card"><div class="stat-value" id="statPages">0</div><div class="stat-label">Pages</div></div>
         <div class="stat-card"><div class="stat-value" id="statSections">0</div><div class="stat-label">Sections</div></div>
         <div class="stat-card"><div class="stat-value" id="statMedia">0</div><div class="stat-label">Media Items</div></div>
         <div class="stat-card stat-alert"><div class="stat-value" id="statContacts">0</div><div class="stat-label">Unread Messages</div></div>
+        <div class="stat-card stat-alert"><div class="stat-value" id="statReviews">0</div><div class="stat-label">Reviews to Approve</div></div>
       </div>
 
       <!-- Dashboard -->
@@ -77,6 +80,7 @@
             <a class="q-card" onclick="showSection('media')"><span class="q-icon">🖼️</span><div><div class="q-title">Media Library</div><div class="q-desc">Upload and manage website images</div></div></a>
             <a class="q-card" onclick="showSection('navbar')"><span class="q-icon">🧭</span><div><div class="q-title">Navbar Menu</div><div class="q-desc">Reorder and rename navigation links</div></div></a>
             <a class="q-card" onclick="showSection('contacts')"><span class="q-icon">✉️</span><div><div class="q-title">Messages</div><div class="q-desc">View &amp; mark contact form replies</div></div></a>
+            <a class="q-card" onclick="showSection('reviews')"><span class="q-icon">★</span><div><div class="q-title">Traveller Reviews</div><div class="q-desc">Approve, hide or remove customer reviews</div></div></a>
             <a class="q-card" onclick="showSection('settings')"><span class="q-icon">⚙️</span><div><div class="q-title">Site Settings</div><div class="q-desc">Logo, name, tagline, contact info</div></div></a>
           </div>
         </div>
@@ -115,7 +119,7 @@
         </div>
         <div class="card">
           <h3>Sections</h3>
-          <p class="muted">Content blocks within each page. Drag order by changing sort order.</p>
+          <p class="muted">Use the up/down arrows to reorder sections on each page. Positions are assigned automatically and cannot be duplicated.</p>
           <div class="table-wrap" id="sectionsTable"></div>
         </div>
       </section>
@@ -141,7 +145,7 @@
         </div>
         <div class="card">
           <h3>Navbar Menu</h3>
-          <p class="muted">Menu items shown in the website header. Change order to reorder the navbar.</p>
+          <p class="muted">Use the up and down arrows to reorder menu items. Positions stay unique and changes go live.</p>
           <div class="table-wrap" id="navbarTable"></div>
         </div>
       </section>
@@ -153,8 +157,19 @@
         </div>
         <div class="card">
           <h3>Contact Messages</h3>
-          <p class="muted">All contact form submissions. Mark each as solved or unsolved.</p>
+          <p class="muted">Mark submissions solved or unsolved, or permanently delete them from the database.</p>
           <div class="table-wrap" id="contactsTable"></div>
+        </div>
+      </section>
+
+      <section id="view-reviews" class="admin-view hide">
+        <div class="toolbar">
+          <button class="btn btn-outline" onclick="loadReviews()">Refresh</button>
+        </div>
+        <div class="card">
+          <h3>Traveller Reviews</h3>
+          <p class="muted">New reviews are private until approved. Approved reviews appear on the website. Remove reviews when needed.</p>
+          <div class="table-wrap" id="reviewsTable"></div>
         </div>
       </section>
 
