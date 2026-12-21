@@ -100,7 +100,11 @@ async function init() {
 }
 
 function renderBrand(siteName, logoUrl) {
-  return `<img src="${escapeHtml(logoUrl)}" alt=""><span class="brand-copy"><strong>${escapeHtml(siteName)}</strong><small>TOURISM · EST. 2018</small></span>`;
+  const brandMatch = siteName.match(/^(Vasudhaiva)(\s+Tourism)?(.*)$/i);
+  const brandText = brandMatch
+    ? `${escapeHtml(brandMatch[1])}<sup class="brand-registered" aria-label="registered trademark">®</sup>${brandMatch[2] ? `<span class="brand-name-tourism">${escapeHtml(brandMatch[2])}</span>` : ''}${escapeHtml(brandMatch[3])}`
+    : escapeHtml(siteName);
+  return `<img src="${escapeHtml(logoUrl)}" alt=""><span class="brand-copy"><strong>${brandText}</strong><small>TOURISM · EST. 2018</small></span>`;
 }
 
 function phoneHref(value) {
