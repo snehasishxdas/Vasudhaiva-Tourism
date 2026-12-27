@@ -17,6 +17,61 @@ let currentDestination = null;
 const DEFAULT_CALL_NUMBER = '+91 8584071770';
 const DEFAULT_CALL_HREF = 'tel:+918584071770';
 const DEFAULT_WHATSAPP_URL = 'https://api.whatsapp.com/send/?phone=919432110710&text=Hello%2C+I%27d+like+to+talk+to+a+guide.&type=phone_number&app_absent=0';
+const BOOT_CACHE_TTL_MS = 5 * 60 * 1000;
+let pkgSpyObserver = null;
+
+function optimizeImgUrl(url, width, quality = 78) {
+  if (!url || typeof url !== 'string') return '';
+  if (!url.includes('images.unsplash.com')) return url;
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.set('auto', 'format');
+    parsed.searchParams.set('fit', 'crop');
+    parsed.searchParams.set('w', String(width));
+    parsed.searchParams.set('q', String(quality));
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
+function imgSrcset(url, widths = [640, 960, 1280]) {
+  if (!url || !url.includes('images.unsplash.com')) return '';
+  return widths.map(w => `${optimizeImgUrl(url, w, w <= 640 ? 72 : 78)} ${w}w`).join(', ');
+}
+
+function syncNavHeightVar() {
+  const nav = $('#siteNav');
+  if (nav && nav.offsetHeight) {
+    document.documentElement.style.setProperty('--nav-h', `${nav.offsetHeight}px`);
+  }
+}
+
+function readBootCache(slug) {
+  try {
+    const raw = sessionStorage.getItem(`vt_boot_${slug}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.data || (Date.now() - parsed.ts) > BOOT_CACHE_TTL_MS) return null;
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+function writeBootCache(slug, data) {
+  try {
+    sessionStorage.setItem(`vt_boot_${slug}`, JSON.stringify({ ts: Date.now(), data }));
+  } catch {}
+}
+
+function clearBootCache() {
+  try {
+    Object.keys(sessionStorage).forEach(k => {
+      if (k.startsWith('vt_boot_')) sessionStorage.removeItem(k);
+    });
+  } catch {}
+}
 
 function isSafeUrl(value) {
   if (typeof value !== 'string') return false;
@@ -95,8 +150,8 @@ async function init() {
   const isDestinationDetail = (parts[0] === 'destination' || parts[0] === 'destinations') && parts.length >= 2;
   const slug = isDestinationDetail ? 'destinations' : (parts[0] || 'home');
   const detailSlug = isDestinationDetail ? decodeURIComponent(parts[1]) : '';
-  try {
-    const boot = await getJson(`${API}/api/bootstrap/${encodeURIComponent(slug)}`);
+
+  async function applyBoot(boot) {
     settings = boot.settings || {};
     navbarItems = boot.items || [];
     currentPage = boot.page || null;
@@ -114,6 +169,7 @@ async function init() {
       } catch {}
     }
     renderChrome();
+    syncNavHeightVar();
     if (detailSlug) {
       if (!currentDestination) {
         renderNotFound();
@@ -122,8 +178,7 @@ async function init() {
       renderDestinationDetail(currentDestination);
       wireDestinationDetailInteractions(currentDestination);
       wirePageInteractions();
-      loadSiteRevision();
-      window.setInterval(checkSiteRevision, 25000);
+      syncNavHeightVar();
       return;
     }
     if (!currentPage && slug !== 'team') {
@@ -134,6 +189,29 @@ async function init() {
     wireContactForm();
     wireReviewForm();
     wirePageInteractions();
+    syncNavHeightVar();
+  }
+
+  try {
+    const cachedBoot = readBootCache(slug);
+    if (cachedBoot) {
+      // Instant paint from sessionStorage, then revalidate silently
+      await applyBoot(cachedBoot);
+      getJson(`${API}/api/bootstrap/${encodeURIComponent(slug)}`).then(fresh => {
+        const changed = JSON.stringify(fresh.destinations || []) !== JSON.stringify(cachedBoot.destinations || []) ||
+                        JSON.stringify(fresh.settings || {}) !== JSON.stringify(cachedBoot.settings || {});
+        writeBootCache(slug, fresh);
+        if (changed && !document.querySelector('input:focus,textarea:focus,select:focus')) {
+          applyBoot(fresh);
+        }
+      }).catch(() => {});
+      loadSiteRevision();
+      window.setInterval(checkSiteRevision, 25000);
+      return;
+    }
+    const boot = await getJson(`${API}/api/bootstrap/${encodeURIComponent(slug)}`);
+    writeBootCache(slug, boot);
+    await applyBoot(boot);
     loadSiteRevision();
     window.setInterval(checkSiteRevision, 25000);
   } catch (error) {
@@ -344,9 +422,11 @@ function renderPackageCard(dest) {
   const highlights = Array.isArray(dest.highlights) ? dest.highlights : [];
   const glanceCount = Array.isArray(dest.glance_rows) ? dest.glance_rows.length : 0;
   const href = `/destination/${encodeURIComponent(dest.slug)}`;
+  const cardImg = optimizeImgUrl(dest.hero_image || '', 640, 75);
+  const cardSrcset = imgSrcset(dest.hero_image || '', [480, 640, 960]);
   return `<article class="pkg-card" data-category="${escapeHtml(dest.region || '')}">
     <a class="pkg-card-media" href="${href}">
-      <img src="${escapeHtml(dest.hero_image || '')}" alt="${escapeHtml(dest.name)}" loading="lazy" decoding="async">
+      <img src="${escapeHtml(cardImg)}" ${cardSrcset ? `srcset="${escapeHtml(cardSrcset)}" sizes="(max-width: 760px) 100vw, (max-width: 1180px) 50vw, 33vw"` : ''} alt="${escapeHtml(dest.name)}" loading="lazy" decoding="async">
     </a>
     <div class="pkg-card-body">
       <div class="pkg-pill-row">
@@ -432,28 +512,36 @@ function renderDestinationDetail(dest) {
   const waText = encodeURIComponent(`Hello, I'd like to enquire about ${dest.name}${dest.code ? ` (${dest.code})` : ''}.`);
   const waUrl = `https://api.whatsapp.com/send/?phone=919432110710&text=${waText}&type=phone_number&app_absent=0`;
 
+  const firstRawImg = gallery[0].image || dest.hero_image;
+  const firstImg = optimizeImgUrl(firstRawImg, 960, 80);
+  const firstSrcset = imgSrcset(firstRawImg, [640, 960, 1280]);
+  const hasPolicy = Boolean(dest.notes_policy || dest.payment_terms);
+
   const markup = `
   <div class="pkg-detail-page">
-    <div class="pkg-subnav">
+    <nav class="pkg-subnav" aria-label="Package sections">
       <div class="pkg-subnav-inner">
-        <a href="#pkg-overview" class="active">Package overview</a>
-        <a href="#trip-glance">Trip at a glance</a>
-        <a href="#inclusions-section">Inclusions and exclusions</a>
-        <a href="#itinerary-section">Detailed itinerary</a>
-        <a href="#quote-card" class="pkg-subnav-cta">Get exact quote</a>
+        <a href="#pkg-overview" class="active">Overview</a>
+        ${glance.length ? `<a href="#trip-glance">Trip at a Glance</a>` : ''}
+        ${(inclusions.length || exclusions.length) ? `<a href="#inclusions-section">Inclusions &amp; Exclusions</a>` : ''}
+        ${hasPolicy ? `<a href="#policy-section">Policy &amp; Terms</a>` : ''}
+        ${itinerary.length ? `<a href="#itinerary-section">Detailed Itinerary</a>` : ''}
+        <a href="#quote-card" class="pkg-subnav-cta">Get Quote</a>
       </div>
-    </div>
+    </nav>
 
     <div class="pkg-detail-shell">
       <div class="pkg-detail-main">
         <section id="pkg-overview" class="pkg-panel pkg-overview-panel">
           <div class="pkg-carousel" id="pkgCarousel">
-            <img id="pkgSlideImg" src="${escapeHtml(gallery[0].image || dest.hero_image)}" alt="${escapeHtml(dest.name)}">
-            <div class="pkg-slide-caption" id="pkgSlideCaption">${escapeHtml(gallery[0].caption || dest.name)}</div>
+            <img id="pkgSlideImg" src="${escapeHtml(firstImg)}" ${firstSrcset ? `srcset="${escapeHtml(firstSrcset)}" sizes="(max-width: 1180px) 100vw, 380px"` : ''} alt="${escapeHtml(dest.name)}" fetchpriority="high" decoding="async">
+            <div class="pkg-slide-bottom">
+              <div class="pkg-slide-caption" id="pkgSlideCaption">${escapeHtml(gallery[0].caption || dest.name)}</div>
+              ${gallery.length > 1 ? `<div class="pkg-slide-dots" id="pkgDots">${gallery.map((_, i) => `<button type="button" data-slide="${i}" class="${i === 0 ? 'active' : ''}" aria-label="Slide ${i + 1}"></button>`).join('')}</div>` : ''}
+            </div>
             ${gallery.length > 1 ? `
               <button type="button" class="pkg-slide-arrow is-prev" id="pkgPrev" aria-label="Previous image">‹</button>
               <button type="button" class="pkg-slide-arrow is-next" id="pkgNext" aria-label="Next image">›</button>
-              <div class="pkg-slide-dots" id="pkgDots">${gallery.map((_, i) => `<button type="button" data-slide="${i}" class="${i === 0 ? 'active' : ''}" aria-label="Slide ${i + 1}"></button>`).join('')}</div>
             ` : ''}
           </div>
           <div class="pkg-overview-info">
@@ -484,7 +572,7 @@ function renderDestinationDetail(dest) {
               <tbody>
                 ${glance.map(row => `<tr>
                   <td class="pkg-day-cell">${escapeHtml(row.day || '')}</td>
-                  <td>${escapeHtml(row.plan || '').replace(/\s*\+\s*/g, ' <span class="pkg-plus">+</span> ')}</td>
+                  <td class="pkg-plan-cell">${escapeHtml(row.plan || '').replace(/\s*\+\s*/g, ' <span class="pkg-plus">+</span> ')}</td>
                   <td class="pkg-stay-cell">${escapeHtml(row.stay || '—')}</td>
                 </tr>`).join('')}
               </tbody>
@@ -504,15 +592,15 @@ function renderDestinationDetail(dest) {
           </div>
         </section>` : ''}
 
-        ${(dest.notes_policy || dest.payment_terms) ? `<section id="policy-section" class="pkg-panel">
+        ${hasPolicy ? `<section id="policy-section" class="pkg-panel">
           <div class="pkg-section-heading"><h2>— Policy, Terms &amp; Offices —</h2></div>
-          ${dest.notes_policy ? `<div class="pkg-inc-box" style="background:rgba(56,189,248,.07);border-color:rgba(56,189,248,.28);">
+          ${dest.notes_policy ? `<div class="pkg-policy-box pkg-policy-blue">
             <h3>Note &amp; Child Policy</h3>
-            <p style="font-size:13.5px;line-height:1.7;color:var(--text);white-space:pre-line;margin:0;">${escapeHtml(dest.notes_policy)}</p>
+            <p class="pkg-policy-text">${escapeHtml(dest.notes_policy)}</p>
           </div>` : ''}
-          ${dest.payment_terms ? `<div class="pkg-inc-box" style="background:rgba(255,120,23,.07);border-color:rgba(255,120,23,.28);">
+          ${dest.payment_terms ? `<div class="pkg-policy-box pkg-policy-orange">
             <h3>Payment Terms, Contacts &amp; Offices</h3>
-            <p style="font-size:13.5px;line-height:1.7;color:var(--text);white-space:pre-line;margin:0;">${escapeHtml(dest.payment_terms)}</p>
+            <p class="pkg-policy-text">${escapeHtml(dest.payment_terms)}</p>
           </div>` : ''}
         </section>` : ''}
 
@@ -580,6 +668,12 @@ function renderDestinationDetail(dest) {
         </div>
       </div>
     </section>` : ''}
+
+    <div class="pkg-mobile-bar" role="navigation" aria-label="Quick enquiry actions">
+      <a class="m-call" href="${DEFAULT_CALL_HREF}">📞 Call</a>
+      <a class="m-wa" href="${waUrl}" target="_blank" rel="noopener noreferrer">💬 WhatsApp</a>
+      <a class="m-quote" href="#quote-card">Get Quote →</a>
+    </div>
   </div>`;
 
   $('#pageContent').innerHTML = markup;
@@ -591,20 +685,88 @@ function wireDestinationDetailInteractions(dest) {
     ? dest.gallery_images
     : [{ caption: dest.name, image: dest.hero_image }];
   let slideIdx = 0;
+
+  function preloadSlide(idx) {
+    if (gallery.length < 2) return;
+    const raw = gallery[(idx + gallery.length) % gallery.length]?.image;
+    if (!raw) return;
+    const pre = new Image();
+    pre.src = optimizeImgUrl(raw, window.innerWidth <= 760 ? 640 : 960, 76);
+  }
+
   function showSlide(next) {
     slideIdx = (next + gallery.length) % gallery.length;
     const img = $('#pkgSlideImg');
     const cap = $('#pkgSlideCaption');
-    if (img) img.src = gallery[slideIdx].image || dest.hero_image;
+    const raw = gallery[slideIdx].image || dest.hero_image;
+    if (img) {
+      img.classList.add('is-swapping');
+      const nextSrc = optimizeImgUrl(raw, window.innerWidth <= 760 ? 640 : 960, 78);
+      const nextSrcset = imgSrcset(raw, [640, 960, 1280]);
+      img.onload = () => img.classList.remove('is-swapping');
+      img.onerror = () => img.classList.remove('is-swapping');
+      img.src = nextSrc;
+      if (nextSrcset) img.setAttribute('srcset', nextSrcset);
+      else img.removeAttribute('srcset');
+      if (img.complete) img.classList.remove('is-swapping');
+    }
     if (cap) cap.textContent = gallery[slideIdx].caption || dest.name;
     document.querySelectorAll('#pkgDots button').forEach((b, i) => b.classList.toggle('active', i === slideIdx));
+    preloadSlide(slideIdx + 1);
   }
+
+  // Idle preload next slide so swiping feels instantaneous
+  if (gallery.length > 1) {
+    const schedulePreload = window.requestIdleCallback || (fn => setTimeout(fn, 600));
+    schedulePreload(() => preloadSlide(1));
+  }
+
   $('#pkgPrev')?.addEventListener('click', () => showSlide(slideIdx - 1));
   $('#pkgNext')?.addEventListener('click', () => showSlide(slideIdx + 1));
   $('#pkgDots')?.addEventListener('click', e => {
     const btn = e.target.closest('[data-slide]');
     if (btn) showSlide(Number(btn.dataset.slide));
   });
+
+  // Touch swipe left/right on carousel
+  const carousel = $('#pkgCarousel');
+  if (carousel && gallery.length > 1) {
+    let startX = 0;
+    let startY = 0;
+    carousel.addEventListener('touchstart', e => {
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+    }, { passive: true });
+    carousel.addEventListener('touchend', e => {
+      const dx = e.changedTouches[0].clientX - startX;
+      const dy = e.changedTouches[0].clientY - startY;
+      if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        showSlide(dx < 0 ? slideIdx + 1 : slideIdx - 1);
+      }
+    }, { passive: true });
+  }
+
+  // Scroll-spy for sticky subnav links using IntersectionObserver (60fps, zero scroll jank)
+  if (pkgSpyObserver) { pkgSpyObserver.disconnect(); pkgSpyObserver = null; }
+  const subnavLinks = [...document.querySelectorAll('.pkg-subnav-inner a[href^="#"]:not(.pkg-subnav-cta)')];
+  const spySections = subnavLinks.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  if ('IntersectionObserver' in window && spySections.length) {
+    const subnavInner = document.querySelector('.pkg-subnav-inner');
+    pkgSpyObserver = new IntersectionObserver(entries => {
+      const visible = entries.filter(en => en.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+      if (!visible.length) return;
+      const id = `#${visible[0].target.id}`;
+      subnavLinks.forEach(a => {
+        const isActive = a.getAttribute('href') === id;
+        a.classList.toggle('active', isActive);
+        if (isActive && subnavInner) {
+          const targetLeft = a.offsetLeft - subnavInner.clientWidth / 2 + a.offsetWidth / 2;
+          subnavInner.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+        }
+      });
+    }, { rootMargin: '-25% 0px -60% 0px', threshold: 0 });
+    spySections.forEach(sec => pkgSpyObserver.observe(sec));
+  }
 
   // Accordion
   document.querySelectorAll('.pkg-acc-head').forEach(btn => {
@@ -1268,15 +1430,19 @@ function wireThemeToggle() {
   });
 }
 
+let chromeNavWired = false;
 function wirePageInteractions() {
-  $('#menuToggle').addEventListener('click', () => {
-    const open = $('#navLinks').classList.toggle('is-open');
-    $('#menuToggle').setAttribute('aria-expanded', String(open));
-    $('#menuToggle').setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
-  });
-  $('#navLinks').addEventListener('click', event => {
-    if (event.target.closest('a')) $('#navLinks').classList.remove('is-open');
-  });
+  if (!chromeNavWired) {
+    chromeNavWired = true;
+    $('#menuToggle').addEventListener('click', () => {
+      const open = $('#navLinks').classList.toggle('is-open');
+      $('#menuToggle').setAttribute('aria-expanded', String(open));
+      $('#menuToggle').setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+    });
+    $('#navLinks').addEventListener('click', event => {
+      if (event.target.closest('a')) $('#navLinks').classList.remove('is-open');
+    });
+  }
   $('.filter-row')?.addEventListener('click', event => {
     const button = event.target.closest('[data-filter]');
     if (!button) return;
@@ -1323,6 +1489,7 @@ async function checkSiteRevision() {
   try {
     const data = await getJson(`${API}/api/version`);
     if (data.revision !== siteRevision && !document.querySelector('input:focus,textarea:focus')) {
+      clearBootCache();
       location.reload();
     }
   } catch (error) {
@@ -1334,7 +1501,14 @@ window.addEventListener('scroll', () => {
   $('#siteNav')?.classList.toggle('is-scrolled', window.scrollY > 24);
 }, { passive: true });
 
+let navResizeRaf = 0;
+window.addEventListener('resize', () => {
+  cancelAnimationFrame(navResizeRaf);
+  navResizeRaf = requestAnimationFrame(syncNavHeightVar);
+}, { passive: true });
+
 document.addEventListener('DOMContentLoaded', () => {
+  syncNavHeightVar();
   wireThemeToggle();
   init();
 });

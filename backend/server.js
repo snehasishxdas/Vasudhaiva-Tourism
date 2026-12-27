@@ -417,6 +417,7 @@ app.get('/api/bootstrap/:slug', async (req, res) => {
   const cached = getCached(cacheKey);
   if (cached) {
     res.setHeader('X-Cache', 'HIT');
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
     return res.json(cached);
   }
   try {
@@ -457,6 +458,7 @@ app.get('/api/bootstrap/:slug', async (req, res) => {
     };
     setCached(cacheKey, payload);
     res.setHeader('X-Cache', 'MISS');
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
     res.json(payload);
   } catch (e) {
     if (!dbAvailable) {
@@ -655,6 +657,7 @@ app.get('/api/destinations/:slug', async (req, res) => {
       [String(req.params.slug || '').toLowerCase()]
     );
     if (!rows.length) return res.status(404).json({ success: false, error: 'Destination not found.' });
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
     res.json({ success: true, destination: rows[0] });
   } catch (error) {
     sendPublicError(res, error);
