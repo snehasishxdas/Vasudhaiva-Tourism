@@ -11,6 +11,7 @@ let reviewItems = [];
 let activeReview = 0;
 let siteReviews = [];
 let reviewSummary = { average: 0, count: 0 };
+let teamMembers = [];
 
 function isSafeUrl(value) {
   if (typeof value !== 'string') return false;
@@ -68,20 +69,38 @@ async function getJson(url) {
   return response.json();
 }
 
+function formatRichText(value) {
+  let safe = escapeHtml(value == null ? '' : String(value));
+  safe = safe.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  safe = safe.replace(/_([^_\n]+)_/g, '<em>$1</em>');
+  return safe.replace(/\*/g, '');
+}
+
+function renderParagraphs(content) {
+  return String(content || '')
+    .split(/\r?\n\s*\r?\n/)
+    .map(p => p.trim())
+    .filter(Boolean)
+    .map(paragraph => `<p>${formatRichText(paragraph)}</p>`)
+    .join('');
+}
+
 async function init() {
   const slug = location.pathname.replace(/\/+$/, '').split('/').filter(Boolean).pop() || 'home';
   try {
-    const [settingsResponse, navbarResponse, pageResponse, reviewsResponse] = await Promise.all([
+    const [settingsResponse, navbarResponse, pageResponse, reviewsResponse, teamResponse] = await Promise.all([
       getJson(`${API}/api/settings`),
       getJson(`${API}/api/navbar`),
       getJson(`${API}/api/pages/${encodeURIComponent(slug)}`),
       getJson(`${API}/api/reviews`),
+      getJson(`${API}/api/team`).catch(() => ({ members: [] })),
     ]);
     settings = settingsResponse.settings || {};
     navbarItems = navbarResponse.items || [];
     currentPage = pageResponse.success ? pageResponse.page : null;
     siteReviews = reviewsResponse.reviews || [];
     reviewSummary = reviewsResponse.summary || reviewSummary;
+    teamMembers = teamResponse.members || [];
     renderChrome();
     if (!currentPage) {
       renderNotFound();
@@ -100,11 +119,11 @@ async function init() {
 }
 
 function renderBrand(siteName, logoUrl) {
-  const brandMatch = siteName.match(/^(Vasudhaiva)(\s+Tourism)?(.*)$/i);
+  const brandMatch = siteName.match(/^(Vasudhaiva)(\s+Tourism(?:\s+Pvt\.?\s*Ltd\.?)?)?(.*)$/i);
   const brandText = brandMatch
     ? `${escapeHtml(brandMatch[1])}<sup class="brand-registered" aria-label="registered trademark">®</sup>${brandMatch[2] ? `<span class="brand-name-tourism">${escapeHtml(brandMatch[2])}</span>` : ''}${escapeHtml(brandMatch[3])}`
     : escapeHtml(siteName);
-  return `<img src="${escapeHtml(logoUrl)}" alt=""><span class="brand-copy"><strong>${brandText}</strong><small>TOURISM · EST. 2018</small></span>`;
+  return `<img src="${escapeHtml(logoUrl)}" alt=""><span class="brand-copy"><strong>${brandText}</strong><small>TOURISM PVT. LTD.</small></span>`;
 }
 
 function phoneHref(value) {
@@ -113,7 +132,7 @@ function phoneHref(value) {
 }
 
 function renderChrome() {
-  const siteName = settings.site_name || 'Vasudhaiva Tourism';
+  const siteName = settings.site_name || 'Vasudhaiva Tourism Pvt. Ltd.';
   const logoUrl = isSafeUrl(settings.logo_url) && !['/assets/logo.svg', '/frontend/assets/logo.svg'].includes(settings.logo_url)
     ? settings.logo_url
     : '/assets/vasudhaiva-logo.png';
@@ -246,7 +265,7 @@ function renderPage(page) {
       markup = renderGenericPage(page, sections, hero);
   }
   $('#pageContent').innerHTML = markup;
-  document.title = `${page.title} — ${settings.site_name || 'Vasudhaiva Tourism'}`;
+  document.title = `${page.title} — ${settings.site_name || 'Vasudhaiva Tourism Pvt. Ltd.'}`;
 }
 
 function renderHome(sections, hero) {
@@ -272,7 +291,7 @@ function renderHomeHero(hero, stats) {
   const displayedStats = stats.slice(0, 3);
   return `<section class="home-hero" style="--hero-image:${cssUrl(image)}">
     <div class="hero-copy">
-      <p class="eyebrow">${escapeHtml(settings.site_tagline || 'Expeditions for the conscious soul · Est. 2018')}</p>
+      <p class="eyebrow">${escapeHtml(settings.site_tagline || 'Expeditions for the conscious soul')}</p>
       <h1>${heading}</h1>
       <p class="hero-description">${escapeHtml(hero?.content || '')}</p>
       <div class="hero-actions">
@@ -367,19 +386,67 @@ function renderProcess(section) {
 
 function renderWhyUs(sections) {
   const why = sectionOf(sections, 'why');
-  const features = parseItems(sectionOf(sections, 'features')?.content);
+  const featuresSection = sectionOf(sections, 'features');
+  const features = parseItems(featuresSection?.content);
   const stats = parseItems(sectionOf(sections, 'stats')?.content);
+  const cta = sectionOf(sections, 'cta');
   if (!why) return renderGenericPage(currentPage, sections, sectionOf(sections, 'hero'));
   const image = why.media_url ? `style="background-image:${cssUrl(why.media_url)}"` : '';
-  const metrics = stats.slice(0, 2).map(item => `<article class="metric-card"><small>${escapeHtml(item.title)}</small><strong>${escapeHtml(item.text)}</strong><small>${escapeHtml(item.category || item.title)}</small></article>`).join('');
-  return `<section class="content-section">
-    <header class="why-head"><div><p class="section-kicker">02 — Why Vasudhaiva</p><h1>${displayTitle(why.title)}</h1></div><p>${escapeHtml(why.content)}</p></header>
-    <div class="why-layout">
-      <article class="why-feature-image" ${image}><div class="why-feature-copy"><h2>${escapeHtml(features[0]?.title || 'Conscious expeditions, crafted end to end')}</h2><p>${escapeHtml(features[0]?.text || why.content)}</p></div></article>
-      <div class="metrics-stack">${metrics}</div>
+  const secondaryImage = featuresSection?.media_url ? `style="background-image:${cssUrl(featuresSection.media_url)}"` : '';
+  const icons = ['✦', '▲', '◈', '❋', '♥', '↗'];
+  const metrics = stats.slice(0, 3).map((item, idx) =>
+    `<article class="why-stat-box">
+      <span class="why-stat-index">${String(idx + 1).padStart(2, '0')}</span>
+      <strong>${escapeHtml(item.text)}</strong>
+      <small>${escapeHtml(item.category || item.title)}</small>
+    </article>`
+  ).join('');
+  return `<section class="page-banner why-hero-banner" style="--hero-image:${cssUrl(why.media_url || '')}">
+    <div class="page-banner-copy">
+      <p class="section-kicker">02 — Why Vasudhaiva</p>
+      <h1>${displayTitle(why.title)}</h1>
+      <p>${formatRichText(why.content)}</p>
     </div>
-    <div class="values-grid">${features.slice(1).map((item, index) => `<article class="value-card"><span class="value-mark" aria-hidden="true">${['⌁','↗','✳'][index % 3]}</span><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(item.text)}</p></article>`).join('')}</div>
-  </section>`;
+  </section>
+  <section class="content-section why-content-section">
+    ${metrics ? `<div class="why-stats-row">${metrics}</div>` : ''}
+    <div class="why-pillars-grid">
+      ${features.map((item, index) => `
+        <article class="why-pillar-card">
+          <div class="why-pillar-top">
+            <span class="value-mark" aria-hidden="true">${icons[index % icons.length]}</span>
+            <span class="why-pillar-num">${escapeHtml(item.badge || String(index + 1).padStart(2, '0'))}</span>
+          </div>
+          <h3>${escapeHtml(item.title)}</h3>
+          <p>${formatRichText(item.text)}</p>
+        </article>`).join('')}
+    </div>
+    ${secondaryImage ? `<div class="editorial-split why-split">
+      <div class="editorial-media" ${secondaryImage} role="img" aria-label="Responsible journeys across India"></div>
+      <div class="editorial-box">
+        <p class="section-kicker">Our Compass</p>
+        <h2>Vasudhaiva <em>Kutumbakam</em></h2>
+        <p>Ancient India’s timeless invitation to lift our minds and embrace the Earth in its entirety — guiding every route, every camp, and every conversation along the road.</p>
+        <div class="region-tags">
+          <span>Responsible Travel</span>
+          <span>Undisturbed Nature</span>
+          <span>Living Heritage</span>
+          <span>Local Communities</span>
+        </div>
+      </div>
+    </div>` : ''}
+  </section>
+  ${cta ? `<section class="cta-panel why-closing-cta" style="--cta-image:${cssUrl(cta.media_url || '')}">
+    <div>
+      <p class="section-kicker">Walk the less-travelled roads</p>
+      <h2>${displayTitle(cta.title)}</h2>
+      <p>${formatRichText(cta.content)}</p>
+      <div class="cta-actions">
+        <a class="site-button site-button-orange" href="/destinations">Explore expeditions <span>→</span></a>
+        <a class="site-button site-button-ghost" href="/contact">Plan your journey</a>
+      </div>
+    </div>
+  </section>` : ''}`;
 }
 
 function renderReviews(section) {
@@ -423,16 +490,161 @@ function renderCta(section) {
 
 function renderOurStory(sections) {
   const story = sectionOf(sections, 'story');
+  const stats = parseItems(sectionOf(sections, 'stats')?.content);
+  const horizons = sectionOf(sections, 'horizons');
+  const bharat = sectionOf(sections, 'bharat');
   const process = sectionOf(sections, 'process');
-  return `${story ? renderStorySection(story, { sections }) : ''}${process ? renderProcess(process) : ''}`;
+  const regionsEarly = ['West Bengal', 'Sikkim', 'Himachal Pradesh', 'Uttarakhand', 'Assam', 'Meghalaya'];
+  const regionsNow = ['Kashmir', 'Ladakh', 'Zanskar', 'Himachal Pradesh', 'Andaman Islands'];
+
+  return `${story ? `<section class="page-banner story-hero-banner" style="--hero-image:${cssUrl(story.media_url || '')}">
+    <div class="page-banner-copy">
+      <p class="section-kicker">03 — Our Story</p>
+      <h1>${displayTitle(story.title)}</h1>
+      <p>From <strong>2010</strong> under <strong>Charaivati Travels</strong> to <strong>Vasudhaiva Tourism Pvt. Ltd.</strong> — over a decade of eco-conscious discovery across India.</p>
+    </div>
+  </section>
+  <section class="content-section">
+    <div class="editorial-split">
+      <div class="editorial-media" style="background-image:${cssUrl(story.media_url || '')}" role="img" aria-label="${escapeHtml(story.title)}"></div>
+      <div class="editorial-box">
+        <p class="section-kicker">Chapter 01 · Since 2010</p>
+        <h2>The Beginning — <em>Charaivati Travels</em></h2>
+        ${renderParagraphs(story.content)}
+        <div class="region-tags">
+          ${regionsEarly.map(r => `<span>${escapeHtml(r)}</span>`).join('')}
+        </div>
+      </div>
+    </div>
+    ${stats.length ? `<div class="milestones-grid">
+      ${stats.map((item, idx) => `
+        <article class="milestone-card">
+          <span class="milestone-num">${String(idx + 1).padStart(2, '0')}</span>
+          <small>${escapeHtml(item.title)}</small>
+          <strong>${escapeHtml(item.text)}</strong>
+          <p>${escapeHtml(item.category || '')}</p>
+        </article>`).join('')}
+    </div>` : ''}
+  </section>` : ''}
+  ${horizons ? `<section class="content-section section-alt">
+    <div class="editorial-split is-reversed">
+      <div class="editorial-media" style="background-image:${cssUrl(horizons.media_url || '')}" role="img" aria-label="${escapeHtml(horizons.title)}"></div>
+      <div class="editorial-box">
+        <p class="section-kicker">Chapter 02 · Expanding Horizons</p>
+        <h2>${displayTitle(horizons.title)}</h2>
+        ${renderParagraphs(horizons.content)}
+        <div class="region-tags">
+          ${regionsNow.map(r => `<span>${escapeHtml(r)}</span>`).join('')}
+        </div>
+      </div>
+    </div>
+  </section>` : ''}
+  ${bharat ? `<section class="content-section">
+    <div class="editorial-split">
+      <div class="editorial-media" style="background-image:${cssUrl(bharat.media_url || '')}" role="img" aria-label="${escapeHtml(bharat.title)}"></div>
+      <div class="editorial-box">
+        <p class="section-kicker">Chapter 03 · Unity in Diversity</p>
+        <h2>${displayTitle(bharat.title)}</h2>
+        ${renderParagraphs(bharat.content)}
+        <blockquote class="editorial-quote">“The destination is only a moment — the road is everything.”</blockquote>
+      </div>
+    </div>
+  </section>` : ''}
+  ${process ? renderProcess(process) : ''}
+  <section class="cta-panel" style="--cta-image:${cssUrl(story?.media_url || '')}">
+    <div>
+      <p class="section-kicker">Continue the journey</p>
+      <h2>Walk With Us Across <em>India.</em></h2>
+      <p>Discover curated journeys rooted in nature, culture, and genuine human connection.</p>
+      <div class="cta-actions">
+        <a class="site-button site-button-orange" href="/destinations">Explore destinations <span>→</span></a>
+        <a class="site-button site-button-ghost" href="/about">Meet our team</a>
+      </div>
+    </div>
+  </section>`;
+}
+
+function renderTeamSection() {
+  const cards = teamMembers.map(member => `
+    <article class="team-card">
+      <div class="team-photo">
+        <img src="${escapeHtml(member.photo_url)}" alt="${escapeHtml(member.name)}" loading="lazy">
+      </div>
+      <div class="team-info">
+        <h3>${escapeHtml(member.name)}</h3>
+        <p>${escapeHtml(member.position)}</p>
+      </div>
+    </article>`).join('');
+  return `<section class="content-section team-section" aria-label="Our team">
+    <header class="section-head">
+      <div>
+        <p class="section-kicker">Our People</p>
+        <h2>Meet the Team<em>.</em></h2>
+      </div>
+      <p>The people guiding every expedition with warmth, integrity, and deep respect for the land.</p>
+    </header>
+    <div class="team-grid">${cards || '<p class="review-empty">Team profiles are being updated.</p>'}</div>
+  </section>`;
 }
 
 function renderAbout(sections, hero) {
   const story = sectionOf(sections, 'story');
+  const philosophy = sectionOf(sections, 'philosophy');
+  const beyond = sectionOf(sections, 'beyond');
+  const call = sectionOf(sections, 'call');
   const features = sectionOf(sections, 'features');
-  return `${renderBanner(hero || story, currentPage.title)}
-    ${story ? renderStorySection(story) : ''}
-    ${features ? renderFeatureSection(features) : ''}`;
+  return `<section class="page-banner about-hero-banner" style="--hero-image:${cssUrl(hero?.media_url || story?.media_url || '')}">
+    <div class="page-banner-copy">
+      <p class="section-kicker">About Us · Vasudhaiva Kutumbakam</p>
+      <h1>${escapeHtml(hero?.title || 'Vasudhaiva Tourism Pvt. Ltd.')}</h1>
+      <p>${formatRichText(hero?.content || 'India — A land of countless stories, timeless wisdom and extraordinary diversity.')}</p>
+    </div>
+  </section>
+  ${story ? `<section class="content-section">
+    <div class="editorial-split">
+      <div class="editorial-media" style="background-image:${cssUrl(story.media_url || '')}" role="img" aria-label="${escapeHtml(story.title)}"></div>
+      <div class="editorial-box">
+        <p class="section-kicker">Vasudha · Bharat Tirtha</p>
+        <h2>${displayTitle(story.title)}</h2>
+        ${renderParagraphs(story.content)}
+      </div>
+    </div>
+  </section>` : ''}
+  ${(philosophy || beyond) ? `<section class="content-section section-alt">
+    <div class="about-dual-grid">
+      ${philosophy ? `<article class="about-feature-card">
+        ${philosophy.media_url ? `<div class="about-feature-img" style="background-image:${cssUrl(philosophy.media_url)}" role="img" aria-label="${escapeHtml(philosophy.title)}"></div>` : ''}
+        <div class="about-feature-body">
+          <p class="section-kicker">01 — Vision &amp; Values</p>
+          <h2>${displayTitle(philosophy.title)}</h2>
+          ${renderParagraphs(philosophy.content)}
+        </div>
+      </article>` : ''}
+      ${beyond ? `<article class="about-feature-card">
+        ${beyond.media_url ? `<div class="about-feature-img" style="background-image:${cssUrl(beyond.media_url)}" role="img" aria-label="${escapeHtml(beyond.title)}"></div>` : ''}
+        <div class="about-feature-body">
+          <p class="section-kicker">02 — Untamed Beauty</p>
+          <h2>${displayTitle(beyond.title)}</h2>
+          ${renderParagraphs(beyond.content)}
+        </div>
+      </article>` : ''}
+    </div>
+  </section>` : ''}
+  ${call ? `<section class="content-section about-call-section" style="--call-image:${cssUrl(call.media_url || '')}">
+    <div class="about-call-card">
+      <p class="section-kicker">03 — Charaiveti, Charaiveti</p>
+      <h2>${displayTitle(call.title)}</h2>
+      <div class="about-call-copy">${renderParagraphs(call.content)}</div>
+      <blockquote class="editorial-quote is-centered">“The Destination Is Nothing. The Road Is Everything.”</blockquote>
+      <p class="about-call-finale">The world is waiting! <strong>Come, Fall in love, and EXPLORE.</strong></p>
+      <div class="cta-actions">
+        <a class="site-button site-button-orange" href="/destinations">Explore journeys <span>→</span></a>
+        <a class="site-button site-button-ghost" href="/contact">Start a conversation</a>
+      </div>
+    </div>
+  </section>` : ''}
+  ${features ? renderFeatureSection(features) : ''}
+  ${renderTeamSection()}`;
 }
 
 function renderBanner(section, fallbackTitle) {

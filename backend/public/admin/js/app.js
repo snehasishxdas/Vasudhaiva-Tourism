@@ -132,6 +132,7 @@ function showSection(name) {
     case 'settings': loadSettings(); break;
     case 'pages': loadPages(); break;
     case 'sections': loadPageSelect(); break;
+    case 'team': loadTeam(); break;
     case 'media': loadMedia(); break;
     case 'navbar': loadNavbar(); break;
     case 'contacts': loadContacts(); break;
@@ -139,11 +140,11 @@ function showSection(name) {
   }
 }
 function sectionTitle(n) {
-  const t = { dashboard:'Dashboard', settings:'Site Settings', pages:'Pages', sections:'Sections', media:'Media Library', navbar:'Navbar Menu', contacts:'Contact Messages', reviews:'Traveller Reviews' };
+  const t = { dashboard:'Dashboard', settings:'Site Settings', pages:'Pages', sections:'Sections', team:'Team Members', media:'Media Library', navbar:'Navbar Menu', contacts:'Contact Messages', reviews:'Traveller Reviews' };
   return t[n] || n;
 }
 function sectionSub(n) {
-  const t = { dashboard:'Full control over your Vasudhaiva Tourism website.', settings:'Edit site-wide values, contact details, social links and the departure season.', pages:'Manage every webpage.', sections:'Content blocks within each page.', media:'Browse and edit website images, grouped by the page and section using them.', navbar:'Menu items shown in the website header.', contacts:'All contact form submissions.', reviews:'Moderate traveller reviews before they appear publicly.' };
+  const t = { dashboard:'Full control over your Vasudhaiva Tourism Pvt. Ltd. website.', settings:'Edit site-wide values, contact details, social links and the departure season.', pages:'Manage every webpage.', sections:'Content blocks within each page.', team:'Add, edit, reorder, or remove team member profiles displayed on the About Us page.', media:'Browse and edit website images, grouped by the page and section using them.', navbar:'Menu items shown in the website header.', contacts:'All contact form submissions.', reviews:'Moderate traveller reviews before they appear publicly.' };
   return t[n] || '';
 }
 
@@ -154,6 +155,8 @@ async function loadStats() {
     const s = data.stats || {};
     document.getElementById('statPages').textContent = s.pages || 0;
     document.getElementById('statSections').textContent = s.sections || 0;
+    const statTeam = document.getElementById('statTeam');
+    if (statTeam) statTeam.textContent = s.team || 0;
     document.getElementById('statMedia').textContent = s.media || 0;
     document.getElementById('statContacts').textContent = s.unsolved_contacts || 0;
     document.getElementById('statReviews').textContent = s.pending_reviews || 0;
@@ -920,6 +923,160 @@ async function deleteContact(id) {
     await api(`/admin/api/contacts/${id}`, { method: 'DELETE' });
     await loadContacts();
     toast('Contact message deleted');
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+// ---------- Team Members ----------
+let currentTeamMembers = [];
+async function loadTeam() {
+  try {
+    const data = await api('/admin/api/team');
+    currentTeamMembers = data.members || [];
+    const grid = document.getElementById('teamGrid');
+    if (!grid) return;
+    if (!currentTeamMembers.length) {
+      grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;"><span class="emoji">👥</span><p>No team members yet. Click “+ Add Team Member” to add one.</p></div>';
+      return;
+    }
+    grid.innerHTML = currentTeamMembers.map((member, index) => `
+      <article class="team-admin-card">
+        <div class="team-admin-photo">
+          <img src="${escapeHtml(member.photo_url)}" alt="${escapeHtml(member.name)}">
+        </div>
+        <div class="team-admin-info">
+          <strong>${escapeHtml(member.name)}</strong>
+          <span>${escapeHtml(member.position)}</span>
+          <div class="team-admin-meta">
+            <span class="t-badge t-badge-${member.is_visible ? 'true' : 'false'}">${member.is_visible ? 'Visible' : 'Hidden'}</span>
+            <small class="muted">#${index + 1}</small>
+          </div>
+        </div>
+        <footer class="team-admin-footer">
+          <div class="team-admin-actions">
+            <button type="button" class="btn-icon reorder" title="Move left / up" ${index === 0 ? 'disabled' : ''} onclick="moveTeamMember(${member.id}, 'up')">↑</button>
+            <button type="button" class="btn-icon reorder" title="Move right / down" ${index === currentTeamMembers.length - 1 ? 'disabled' : ''} onclick="moveTeamMember(${member.id}, 'down')">↓</button>
+          </div>
+          <div class="team-admin-actions">
+            <button type="button" class="btn-icon edit" title="Edit member" onclick="openTeamModal(${member.id})">✎</button>
+            <button type="button" class="btn-icon del" title="Delete member" onclick="deleteTeamMember(${member.id})">🗑</button>
+          </div>
+        </footer>
+      </article>
+    `).join('');
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+function openTeamModal(memberId = null) {
+  const member = memberId ? currentTeamMembers.find(item => item.id === memberId) : null;
+  const isEdit = Boolean(member);
+  const previewHtml = member?.photo_url
+    ? `<img src="${escapeHtml(member.photo_url)}" alt="${escapeHtml(member.name)}">`
+    : 'No photo selected';
+  const html = `
+    <div class="modal-header">
+      <h3>${isEdit ? 'Edit Team Member' : 'Add Team Member'}</h3>
+      <button type="button" id="genericClose" class="modal-close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label for="tmName">Full Name</label>
+        <input type="text" id="tmName" maxlength="120" value="${escapeHtml(member?.name || '')}" placeholder="e.g. Arjun Chatterjee" required>
+      </div>
+      <div class="form-group">
+        <label for="tmPosition">Position / Role</label>
+        <input type="text" id="tmPosition" maxlength="160" value="${escapeHtml(member?.position || '')}" placeholder="e.g. Founder & Chief Expedition Lead" required>
+      </div>
+      <div class="form-group">
+        <label for="tmPhoto">Photo (JPG, JPEG, PNG — max 4 MB)</label>
+        <input type="file" id="tmPhoto" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
+        <div class="team-preview-box" id="tmPreview">${previewHtml}</div>
+        <p class="modal-hint">${isEdit ? 'Leave empty to keep the current photo, or choose a new file to replace it.' : 'Upload a portrait photo in JPG, JPEG, or PNG format.'}</p>
+      </div>
+      <div class="form-group">
+        <label for="tmVisible">Display on About Us page</label>
+        <select id="tmVisible">
+          <option value="true" ${!member || member.is_visible ? 'selected' : ''}>Visible</option>
+          <option value="false" ${member && !member.is_visible ? 'selected' : ''}>Hidden</option>
+        </select>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-outline" onclick="closeGenericModal()">Cancel</button>
+      <button type="button" class="btn btn-primary" id="save-btn">${isEdit ? 'Save Changes' : 'Add Member'}</button>
+    </div>
+  `;
+  openGenericModal(
+    html,
+    async () => {
+      const name = document.getElementById('tmName').value.trim();
+      const position = document.getElementById('tmPosition').value.trim();
+      const file = document.getElementById('tmPhoto').files[0];
+      const isVisible = document.getElementById('tmVisible').value === 'true';
+      if (!name || !position) {
+        toast('Enter both a name and a position.', true);
+        return false;
+      }
+      if (!isEdit && !file) {
+        toast('Please upload a JPG, JPEG, or PNG photo.', true);
+        return false;
+      }
+      const formData = new FormData();
+      formData.append('name', name);
+      formData.append('position', position);
+      formData.append('is_visible', String(isVisible));
+      if (file) formData.append('photo', file);
+      if (isEdit) {
+        await api(`/admin/api/team/${member.id}`, { method: 'PUT', body: formData });
+        toast('Team member updated and live');
+      } else {
+        await api('/admin/api/team', { method: 'POST', body: formData });
+        toast('Team member added and live');
+      }
+      await loadTeam();
+      await loadStats();
+    },
+    () => {
+      const fileInput = document.getElementById('tmPhoto');
+      const preview = document.getElementById('tmPreview');
+      if (fileInput && preview) {
+        fileInput.addEventListener('change', () => {
+          const file = fileInput.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            preview.innerHTML = `<img src="${reader.result}" alt="Preview">`;
+          };
+          reader.readAsDataURL(file);
+        });
+      }
+    }
+  );
+}
+
+async function moveTeamMember(id, direction) {
+  try {
+    await api(`/admin/api/team/${id}/move`, {
+      method: 'POST',
+      body: JSON.stringify({ direction }),
+    });
+    await loadTeam();
+    toast('Team order updated');
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+async function deleteTeamMember(id) {
+  if (!confirm('Delete this team member permanently?')) return;
+  try {
+    await api(`/admin/api/team/${id}`, { method: 'DELETE' });
+    await loadTeam();
+    await loadStats();
+    toast('Team member deleted');
   } catch (error) {
     toast(error.message, true);
   }

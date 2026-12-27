@@ -20,8 +20,8 @@ let dbInitialization;
 let dbAvailable = false;
 
 const fallbackSettings = {
-  site_name: 'Vasudhaiva Tourism',
-  site_tagline: 'Meaningful journeys. A world of connection.',
+  site_name: 'Vasudhaiva Tourism Pvt. Ltd.',
+  site_tagline: 'Expeditions for the conscious soul',
   logo_url: '/assets/vasudhaiva-logo.png',
   footer_statement: 'Thoughtfully designed journeys across India and beyond, shaped around the people, places and moments you will remember.',
   contact_email: '',
@@ -277,6 +277,20 @@ async function initDb() {
         [websiteEnhancementsMigrationName]
       );
     }
+    const pagesAndTeamMigrationName = 'vasudhaiva-pages-and-team-v1';
+    const pagesAndTeamMigration = await client.query(
+      'SELECT 1 FROM app_migrations WHERE migration_name = $1',
+      [pagesAndTeamMigrationName]
+    );
+    if (pagesAndTeamMigration.rowCount === 0) {
+      const pagesAndTeamSql = fs.readFileSync(path.join(__dirname, 'db', 'pages-and-team.sql'), 'utf8');
+      await client.query(pagesAndTeamSql);
+      await client.query(
+        'INSERT INTO app_migrations (migration_name) VALUES ($1)',
+        [pagesAndTeamMigrationName]
+      );
+      console.log('[DB] Updated Why Us, Our Story, About Us pages and seeded team members');
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -322,7 +336,8 @@ app.get('/api/version', async (_req, res) => {
         (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM sections),
         (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM navbar_items),
         (SELECT COUNT(*)::text || ':' || COALESCE(MAX(uploaded_at)::text, '') FROM media),
-        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM customer_reviews WHERE is_visible = TRUE)
+        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM customer_reviews WHERE is_visible = TRUE),
+        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM team_members WHERE is_visible = TRUE)
       )) AS revision
     `);
     res.setHeader('Cache-Control', 'no-store');
@@ -439,6 +454,22 @@ app.post('/api/reviews', (req, res, next) => {
     );
     res.status(201).json({ success: true, message: 'Thank you. Your review has been sent for approval.' });
   } catch (error) {
+    sendPublicError(res, error);
+  }
+});
+
+// Team members (public)
+app.get('/api/team', async (_req, res) => {
+  try {
+    const members = await query(
+      `SELECT id, name, position, photo_url, sort_order
+       FROM team_members
+       WHERE is_visible = TRUE
+       ORDER BY sort_order ASC, id ASC`
+    );
+    res.json({ success: true, members });
+  } catch (error) {
+    if (!dbAvailable) return res.json({ success: true, members: [] });
     sendPublicError(res, error);
   }
 });
@@ -583,6 +614,7 @@ app.get('/admin/api/stats', requireAdmin, async (_req, res) => {
     const media = await query('SELECT COUNT(*) AS c FROM media');
     const contacts = await query("SELECT COUNT(*) AS c FROM contact_messages WHERE status='unsolved'");
     const reviews = await query('SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE is_visible = FALSE) AS pending FROM customer_reviews');
+    const team = await query('SELECT COUNT(*) AS c FROM team_members');
     res.json({
       success: true,
       stats: {
@@ -592,6 +624,7 @@ app.get('/admin/api/stats', requireAdmin, async (_req, res) => {
         unsolved_contacts: parseInt(contacts[0].c, 10),
         reviews: parseInt(reviews[0].total, 10),
         pending_reviews: parseInt(reviews[0].pending, 10),
+        team: parseInt(team[0].c, 10),
       },
     });
   } catch (e) {
@@ -1295,6 +1328,182 @@ app.delete('/admin/api/navbar/:id', requireAdmin, async (req, res) => {
   try {
     if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid menu item ID.' });
     await query('DELETE FROM navbar_items WHERE id = $1', [req.params.id]);
+    res.json({ success: true });
+  } catch (e) {
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+// ----- Team Members -----
+app.get('/admin/api/team', requireAdmin, async (_req, res) => {
+  try {
+    const members = await query(
+      'SELECT * FROM team_members ORDER BY sort_order ASC, id ASC'
+    );
+    res.json({ success: true, members });
+  } catch (e) {
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+function isSafeTeamPhotoUrl(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return ['http:', 'https:'].includes(parsed.protocol);
+  } catch {
+    return false;
+  }
+}
+
+async function saveTeamPhotoToMedia(client, file, altText) {
+  const contentType = detectImageType(file.buffer);
+  if (!contentType || contentType !== file.mimetype) {
+    throw Object.assign(new Error('Upload a valid JPG, JPEG, or PNG photo.'), { status: 400 });
+  }
+  const ext = { 'image/jpeg': '.jpg', 'image/png': '.png' }[contentType];
+  const filename = `${uuidv4()}${ext}`;
+  const inserted = await client.query(
+    `INSERT INTO media (filename, url, alt_text, content_type, image_data, page_slug)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+    [filename, '', String(altText || 'Team member photo').slice(0, 255), contentType, file.buffer, 'about']
+  );
+  const id = inserted.rows[0].id;
+  const url = `/api/media/${id}/image`;
+  await client.query('UPDATE media SET url = $1 WHERE id = $2', [url, id]);
+  return url;
+}
+
+app.post('/admin/api/team', requireAdmin, upload.single('photo'), async (req, res) => {
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  const position = typeof req.body?.position === 'string' ? req.body.position.trim() : '';
+  const rawPhotoUrl = typeof req.body?.photo_url === 'string' ? req.body.photo_url.trim() : '';
+  const isVisible = req.body?.is_visible !== 'false' && req.body?.is_visible !== false;
+
+  if (!name || name.length > 120 || !position || position.length > 160) {
+    return res.status(400).json({ success: false, error: 'Enter a valid member name and position.' });
+  }
+  if (!req.file && !isSafeTeamPhotoUrl(rawPhotoUrl)) {
+    return res.status(400).json({ success: false, error: 'Upload a JPG, JPEG, or PNG photo (or provide a valid image URL).' });
+  }
+
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('vasudhaiva-team-order'))");
+    const photoUrl = req.file ? await saveTeamPhotoToMedia(client, req.file, name) : rawPhotoUrl;
+    const nextOrder = await client.query('SELECT COALESCE(MAX(sort_order), 0) + 1 AS value FROM team_members');
+    const inserted = await client.query(
+      `INSERT INTO team_members (name, position, photo_url, is_visible, sort_order)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [name, position, photoUrl, isVisible, Number(nextOrder.rows[0].value)]
+    );
+    await client.query('COMMIT');
+    res.status(201).json({ success: true, member: inserted.rows[0] });
+  } catch (e) {
+    if (client) await client.query('ROLLBACK');
+    res.status(e.status || 500).json({ success: false, error: e.message });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+app.put('/admin/api/team/:id', requireAdmin, upload.single('photo'), async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) {
+    return res.status(400).json({ success: false, error: 'Invalid team member ID.' });
+  }
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  const position = typeof req.body?.position === 'string' ? req.body.position.trim() : '';
+  const rawPhotoUrl = typeof req.body?.photo_url === 'string' ? req.body.photo_url.trim() : '';
+  const isVisible = req.body?.is_visible !== 'false' && req.body?.is_visible !== false;
+
+  if (!name || name.length > 120 || !position || position.length > 160) {
+    return res.status(400).json({ success: false, error: 'Enter a valid member name and position.' });
+  }
+
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const existing = await client.query('SELECT * FROM team_members WHERE id = $1 FOR UPDATE', [req.params.id]);
+    if (!existing.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: 'Team member not found.' });
+    }
+    let photoUrl = existing.rows[0].photo_url;
+    if (req.file) {
+      photoUrl = await saveTeamPhotoToMedia(client, req.file, name);
+    } else if (rawPhotoUrl && isSafeTeamPhotoUrl(rawPhotoUrl)) {
+      photoUrl = rawPhotoUrl;
+    }
+    const updated = await client.query(
+      `UPDATE team_members
+       SET name = $1, position = $2, photo_url = $3, is_visible = $4, updated_at = NOW()
+       WHERE id = $5 RETURNING *`,
+      [name, position, photoUrl, isVisible, req.params.id]
+    );
+    await client.query('COMMIT');
+    res.json({ success: true, member: updated.rows[0] });
+  } catch (e) {
+    if (client) await client.query('ROLLBACK');
+    res.status(e.status || 500).json({ success: false, error: e.message });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+app.post('/admin/api/team/:id/move', requireAdmin, async (req, res) => {
+  const { direction } = req.body || {};
+  if (!/^\d+$/.test(req.params.id) || !['up', 'down'].includes(direction)) {
+    return res.status(400).json({ success: false, error: 'Choose a valid team member and direction.' });
+  }
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('vasudhaiva-team-order'))");
+    const currentResult = await client.query(
+      'SELECT id, sort_order FROM team_members WHERE id = $1 FOR UPDATE',
+      [req.params.id]
+    );
+    if (!currentResult.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: 'Team member not found.' });
+    }
+    const current = currentResult.rows[0];
+    const comparison = direction === 'up' ? '<' : '>';
+    const ordering = direction === 'up' ? 'DESC' : 'ASC';
+    const neighborResult = await client.query(
+      `SELECT id, sort_order FROM team_members
+       WHERE sort_order ${comparison} $1
+       ORDER BY sort_order ${ordering}, id ${ordering}
+       LIMIT 1 FOR UPDATE`,
+      [current.sort_order]
+    );
+    if (neighborResult.rowCount) {
+      const neighbor = neighborResult.rows[0];
+      await client.query('UPDATE team_members SET sort_order = $1, updated_at = NOW() WHERE id = $2', [neighbor.sort_order, current.id]);
+      await client.query('UPDATE team_members SET sort_order = $1, updated_at = NOW() WHERE id = $2', [current.sort_order, neighbor.id]);
+    }
+    await client.query('COMMIT');
+    res.json({ success: true });
+  } catch (error) {
+    if (client) await client.query('ROLLBACK');
+    res.status(500).json({ success: false, error: error.message });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+app.delete('/admin/api/team/:id', requireAdmin, async (req, res) => {
+  try {
+    if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid team member ID.' });
+    const rows = await query('DELETE FROM team_members WHERE id = $1 RETURNING id', [req.params.id]);
+    if (!rows.length) return res.status(404).json({ success: false, error: 'Team member not found.' });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });

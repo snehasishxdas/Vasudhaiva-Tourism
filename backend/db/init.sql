@@ -97,3 +97,17 @@ CREATE TABLE IF NOT EXISTS public.admin_login_attempts (
     blocked_until TIMESTAMPTZ,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Team members displayed on About Us and managed from Admin Panel
+CREATE TABLE IF NOT EXISTS team_members (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(120) NOT NULL,
+    position VARCHAR(160) NOT NULL,
+    photo_url TEXT NOT NULL,
+    is_visible BOOLEAN NOT NULL DEFAULT TRUE,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_team_members_order ON team_members(sort_order, id);
