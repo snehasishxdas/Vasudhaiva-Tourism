@@ -15,7 +15,7 @@
     }
   </script>
   <link rel="stylesheet" href="/assets/site.css?v=3">
-  <link rel="stylesheet" href="css/style.css?v=3">
+  <link rel="stylesheet" href="css/style.css?v=4">
 </head>
 <body class="expedition-site admin-site">
 
@@ -142,13 +142,17 @@
 
       <!-- Destinations -->
       <section id="view-destinations" class="admin-view hide">
-        <div class="toolbar">
+        <div class="toolbar dest-toolbar">
           <button class="btn btn-primary" onclick="openDestinationModal()">+ Add Destination Package</button>
           <button class="btn btn-outline" onclick="loadDestinations()">Refresh</button>
+          <input type="search" id="destSearch" class="dest-toolbar-input" placeholder="Search name, code, region...">
+          <select id="destRegionFilter" class="dest-toolbar-select">
+            <option value="all">All regions</option>
+          </select>
         </div>
         <div class="card">
           <h3>Destination Packages</h3>
-          <p class="muted">Manage every destination card and detail page (<code>/destination/slug</code>) — duration, package code, night stays, highlights, day-wise trip plan, inclusions, exclusions, and full itinerary. Changes go live immediately.</p>
+          <p class="muted">Drag cards to reorder (or use <strong>⤒ ↑ ↓ ⤓</strong> arrows), toggle <strong>Live / Home</strong> in one click, duplicate, delete, or edit every single detail — basics, highlights, trip table, itinerary days, gallery photos, inclusions, exclusions &amp; policies — visually with no raw JSON. Changes go live immediately.</p>
           <div class="team-admin-grid" id="destinationsGrid"></div>
         </div>
       </section>
@@ -225,6 +229,6 @@
     <button class="modal-close" id="genericModalClose">&times;</button>
   </div>
 
-  <script src="js/app.js?v=3"></script>
+  <script src="js/app.js?v=5"></script>
 </body>
 </html>

@@ -141,6 +141,8 @@ CREATE TABLE IF NOT EXISTS destinations (
     inclusions JSONB NOT NULL DEFAULT '[]'::jsonb,
     exclusions JSONB NOT NULL DEFAULT '[]'::jsonb,
     itinerary JSONB NOT NULL DEFAULT '[]'::jsonb,
+    notes_policy TEXT NOT NULL DEFAULT '',
+    payment_terms TEXT NOT NULL DEFAULT '',
     is_featured_home BOOLEAN NOT NULL DEFAULT FALSE,
     is_visible BOOLEAN NOT NULL DEFAULT TRUE,
     sort_order INTEGER NOT NULL DEFAULT 0,

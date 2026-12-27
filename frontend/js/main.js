@@ -504,6 +504,18 @@ function renderDestinationDetail(dest) {
           </div>
         </section>` : ''}
 
+        ${(dest.notes_policy || dest.payment_terms) ? `<section id="policy-section" class="pkg-panel">
+          <div class="pkg-section-heading"><h2>— Policy, Terms &amp; Offices —</h2></div>
+          ${dest.notes_policy ? `<div class="pkg-inc-box" style="background:rgba(56,189,248,.07);border-color:rgba(56,189,248,.28);">
+            <h3>Note &amp; Child Policy</h3>
+            <p style="font-size:13.5px;line-height:1.7;color:var(--text);white-space:pre-line;margin:0;">${escapeHtml(dest.notes_policy)}</p>
+          </div>` : ''}
+          ${dest.payment_terms ? `<div class="pkg-inc-box" style="background:rgba(255,120,23,.07);border-color:rgba(255,120,23,.28);">
+            <h3>Payment Terms, Contacts &amp; Offices</h3>
+            <p style="font-size:13.5px;line-height:1.7;color:var(--text);white-space:pre-line;margin:0;">${escapeHtml(dest.payment_terms)}</p>
+          </div>` : ''}
+        </section>` : ''}
+
         ${itinerary.length ? `<section id="itinerary-section" class="pkg-panel">
           <div class="pkg-section-heading"><h2>— Detailed Itinerary —</h2></div>
           <div class="pkg-accordion">

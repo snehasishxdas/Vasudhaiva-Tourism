@@ -359,6 +359,34 @@ async function initDb() {
       );
       console.log('[DB] Separated /team page and seeded 10 rich destination packages');
     }
+    const andamanMigrationName = 'vasudhaiva-andaman-code-145-v1';
+    const andamanMigration = await client.query(
+      'SELECT 1 FROM app_migrations WHERE migration_name = $1',
+      [andamanMigrationName]
+    );
+    if (andamanMigration.rowCount === 0) {
+      const andamanSql = fs.readFileSync(path.join(__dirname, 'db', 'andaman-code-145.sql'), 'utf8');
+      await client.query(andamanSql);
+      await client.query(
+        'INSERT INTO app_migrations (migration_name) VALUES ($1)',
+        [andamanMigrationName]
+      );
+      console.log('[DB] Updated Andaman Islands destination with CODE 145 brochure');
+    }
+    const fourPackagesMigrationName = 'vasudhaiva-four-new-packages-v1';
+    const fourPackagesMigration = await client.query(
+      'SELECT 1 FROM app_migrations WHERE migration_name = $1',
+      [fourPackagesMigrationName]
+    );
+    if (fourPackagesMigration.rowCount === 0) {
+      const fourPackagesSql = fs.readFileSync(path.join(__dirname, 'db', 'four-new-packages.sql'), 'utf8');
+      await client.query(fourPackagesSql);
+      await client.query(
+        'INSERT INTO app_migrations (migration_name) VALUES ($1)',
+        [fourPackagesMigrationName]
+      );
+      console.log('[DB] Added 4 new tour packages (CODE 154, CODE 162, K008, K009)');
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -1947,6 +1975,8 @@ app.post('/admin/api/destinations', requireAdmin, upload.single('hero_file'), as
   const priceDisplay = typeof b.price_display === 'string' && b.price_display.trim() ? b.price_display.trim().slice(0, 80) : 'On Request';
   const priceNote = typeof b.price_note === 'string' && b.price_note.trim() ? b.price_note.trim().slice(0, 160) : 'Varies by travel date & season';
   const shortDesc = typeof b.short_description === 'string' ? b.short_description.trim().slice(0, 2000) : '';
+  const notesPolicy = typeof b.notes_policy === 'string' ? b.notes_policy.trim().slice(0, 4000) : '';
+  const paymentTerms = typeof b.payment_terms === 'string' ? b.payment_terms.trim().slice(0, 4000) : '';
   const rawHero = typeof b.hero_image === 'string' ? b.hero_image.trim() : '';
   const isFeatured = b.is_featured_home === 'true' || b.is_featured_home === true;
   const isVisible = b.is_visible !== 'false' && b.is_visible !== false;
@@ -1967,8 +1997,8 @@ app.post('/admin/api/destinations', requireAdmin, upload.single('hero_file'), as
         slug, code, name, region, duration, nights_summary, trip_type,
         price_display, price_note, short_description, hero_image,
         gallery_images, highlights, glance_rows, inclusions, exclusions, itinerary,
-        is_featured_home, is_visible, sort_order
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17::jsonb,$18,$19,$20)
+        notes_policy, payment_terms, is_featured_home, is_visible, sort_order
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17::jsonb,$18,$19,$20,$21,$22)
       RETURNING *`,
       [
         slug, code, name, region, duration, nightsSummary, tripType,
@@ -1979,7 +2009,7 @@ app.post('/admin/api/destinations', requireAdmin, upload.single('hero_file'), as
         JSON.stringify(parseJsonArrayField(b.inclusions, [])),
         JSON.stringify(parseJsonArrayField(b.exclusions, [])),
         JSON.stringify(parseJsonArrayField(b.itinerary, [])),
-        isFeatured, isVisible, Number(nextOrder.rows[0].value),
+        notesPolicy, paymentTerms, isFeatured, isVisible, Number(nextOrder.rows[0].value),
       ]
     );
     await client.query('COMMIT');
@@ -1995,7 +2025,11 @@ app.post('/admin/api/destinations', requireAdmin, upload.single('hero_file'), as
     res.status(201).json({ success: true, destination: inserted.rows[0] });
   } catch (e) {
     if (client) await client.query('ROLLBACK');
-    res.status(e.status || 500).json({ success: false, error: e.message });
+    const isDup = e?.code === '23505';
+    res.status(isDup ? 409 : (e.status || 500)).json({
+      success: false,
+      error: isDup ? 'That URL slug is already used by another destination. Please choose a unique slug.' : e.message,
+    });
   } finally {
     if (client) client.release();
   }
@@ -2014,7 +2048,10 @@ app.put('/admin/api/destinations/:id', requireAdmin, upload.single('hero_file'),
   const priceDisplay = typeof b.price_display === 'string' && b.price_display.trim() ? b.price_display.trim().slice(0, 80) : 'On Request';
   const priceNote = typeof b.price_note === 'string' && b.price_note.trim() ? b.price_note.trim().slice(0, 160) : 'Varies by travel date & season';
   const shortDesc = typeof b.short_description === 'string' ? b.short_description.trim().slice(0, 2000) : '';
+  const notesPolicy = typeof b.notes_policy === 'string' ? b.notes_policy.trim().slice(0, 4000) : '';
+  const paymentTerms = typeof b.payment_terms === 'string' ? b.payment_terms.trim().slice(0, 4000) : '';
   const rawHero = typeof b.hero_image === 'string' ? b.hero_image.trim() : '';
+  const clearHero = b.clear_hero_image === 'true' || b.clear_hero_image === true;
   const isFeatured = b.is_featured_home === 'true' || b.is_featured_home === true;
   const isVisible = b.is_visible !== 'false' && b.is_visible !== false;
 
@@ -2029,15 +2066,17 @@ app.put('/admin/api/destinations/:id', requireAdmin, upload.single('hero_file'),
       await client.query('ROLLBACK');
       return res.status(404).json({ success: false, error: 'Destination not found.' });
     }
-    const heroImage = req.file ? await saveTeamPhotoToMedia(client, req.file, name) : (isSafeMediaUrl(rawHero) && rawHero ? rawHero : existing.rows[0].hero_image);
+    const heroImage = req.file
+      ? await saveTeamPhotoToMedia(client, req.file, name)
+      : (clearHero ? '' : (isSafeMediaUrl(rawHero) && rawHero ? rawHero : existing.rows[0].hero_image));
     const updated = await client.query(
       `UPDATE destinations SET
         slug=$1, code=$2, name=$3, region=$4, duration=$5, nights_summary=$6, trip_type=$7,
         price_display=$8, price_note=$9, short_description=$10, hero_image=$11,
         gallery_images=$12::jsonb, highlights=$13::jsonb, glance_rows=$14::jsonb,
         inclusions=$15::jsonb, exclusions=$16::jsonb, itinerary=$17::jsonb,
-        is_featured_home=$18, is_visible=$19, updated_at=NOW()
-       WHERE id=$20 RETURNING *`,
+        notes_policy=$18, payment_terms=$19, is_featured_home=$20, is_visible=$21, updated_at=NOW()
+       WHERE id=$22 RETURNING *`,
       [
         slug, code, name, region, duration, nightsSummary, tripType,
         priceDisplay, priceNote, shortDesc, heroImage,
@@ -2047,7 +2086,7 @@ app.put('/admin/api/destinations/:id', requireAdmin, upload.single('hero_file'),
         JSON.stringify(parseJsonArrayField(b.inclusions, existing.rows[0].inclusions)),
         JSON.stringify(parseJsonArrayField(b.exclusions, existing.rows[0].exclusions)),
         JSON.stringify(parseJsonArrayField(b.itinerary, existing.rows[0].itinerary)),
-        isFeatured, isVisible, req.params.id,
+        notesPolicy, paymentTerms, isFeatured, isVisible, req.params.id,
       ]
     );
     await client.query('COMMIT');
@@ -2063,7 +2102,145 @@ app.put('/admin/api/destinations/:id', requireAdmin, upload.single('hero_file'),
     res.json({ success: true, destination: updated.rows[0] });
   } catch (e) {
     if (client) await client.query('ROLLBACK');
-    res.status(e.status || 500).json({ success: false, error: e.message });
+    const isDup = e?.code === '23505';
+    res.status(isDup ? 409 : (e.status || 500)).json({
+      success: false,
+      error: isDup ? 'That URL slug is already used by another destination. Please choose a unique slug.' : e.message,
+    });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+app.patch('/admin/api/destinations/:id/quick', requireAdmin, async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid destination ID.' });
+  const b = req.body || {};
+  const updates = [];
+  const params = [];
+  if (typeof b.is_visible === 'boolean') {
+    params.push(b.is_visible);
+    updates.push(`is_visible = $${params.length}`);
+  }
+  if (typeof b.is_featured_home === 'boolean') {
+    params.push(b.is_featured_home);
+    updates.push(`is_featured_home = $${params.length}`);
+  }
+  if (!updates.length) return res.status(400).json({ success: false, error: 'Nothing to update.' });
+  params.push(req.params.id);
+  try {
+    const rows = await query(
+      `UPDATE destinations SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $${params.length} RETURNING *`,
+      params
+    );
+    if (!rows.length) return res.status(404).json({ success: false, error: 'Destination not found.' });
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Updated destination flags: ${rows[0].name}`,
+      category: 'Destinations',
+      severity: 'info',
+      summary: `Quick status updated for "${rows[0].name}".`,
+      details: [['Live', rows[0].is_visible ? 'Yes' : 'No'], ['Home Featured', rows[0].is_featured_home ? 'Yes' : 'No']],
+      ip: req.ip || '',
+    });
+    res.json({ success: true, destination: rows[0] });
+  } catch (e) {
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+app.post('/admin/api/destinations/:id/duplicate', requireAdmin, async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid destination ID.' });
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('vasudhaiva-dest-order'))");
+    const existing = await client.query('SELECT * FROM destinations WHERE id = $1', [req.params.id]);
+    if (!existing.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: 'Destination not found.' });
+    }
+    const src = existing.rows[0];
+    let candidate = `${src.slug}-copy`.slice(0, 100);
+    let suffix = 2;
+    while (true) {
+      const check = await client.query('SELECT 1 FROM destinations WHERE slug = $1', [candidate]);
+      if (!check.rowCount) break;
+      candidate = `${src.slug}-copy-${suffix++}`.slice(0, 100);
+    }
+    const nextOrder = await client.query('SELECT COALESCE(MAX(sort_order), 0) + 1 AS value FROM destinations');
+    const inserted = await client.query(
+      `INSERT INTO destinations (
+        slug, code, name, region, duration, nights_summary, trip_type,
+        price_display, price_note, short_description, hero_image,
+        gallery_images, highlights, glance_rows, inclusions, exclusions, itinerary,
+        notes_policy, payment_terms, is_featured_home, is_visible, sort_order
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17::jsonb,$18,$19,$20,$21,$22)
+      RETURNING *`,
+      [
+        candidate, src.code, `${src.name} (Copy)`.slice(0, 180), src.region, src.duration, src.nights_summary, src.trip_type,
+        src.price_display, src.price_note, src.short_description, src.hero_image,
+        JSON.stringify(src.gallery_images || []),
+        JSON.stringify(src.highlights || []),
+        JSON.stringify(src.glance_rows || []),
+        JSON.stringify(src.inclusions || []),
+        JSON.stringify(src.exclusions || []),
+        JSON.stringify(src.itinerary || []),
+        src.notes_policy || '', src.payment_terms || '', false, false, Number(nextOrder.rows[0].value),
+      ]
+    );
+    await client.query('COMMIT');
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Duplicated destination: ${src.name}`,
+      category: 'Destinations',
+      severity: 'info',
+      summary: `Created draft copy "${inserted.rows[0].name}" (/destination/${candidate}).`,
+      ip: req.ip || '',
+    });
+    res.status(201).json({ success: true, destination: inserted.rows[0] });
+  } catch (e) {
+    if (client) await client.query('ROLLBACK');
+    res.status(500).json({ success: false, error: e.message });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+app.post('/admin/api/destinations/reorder', requireAdmin, async (req, res) => {
+  const { ids } = req.body || {};
+  if (!Array.isArray(ids) || !ids.length || !ids.every(id => /^\d+$/.test(String(id)))) {
+    return res.status(400).json({ success: false, error: 'Provide a valid ordered list of destination IDs.' });
+  }
+  const uniqueIds = [...new Set(ids.map(id => Number(id)))];
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('vasudhaiva-dest-order'))");
+    const existingRows = await client.query('SELECT id FROM destinations ORDER BY sort_order ASC, id ASC FOR UPDATE');
+    const existingSet = new Set(existingRows.rows.map(r => Number(r.id)));
+    const orderedIds = uniqueIds.filter(id => existingSet.has(id));
+    for (const r of existingRows.rows) {
+      const id = Number(r.id);
+      if (!orderedIds.includes(id)) orderedIds.push(id);
+    }
+    for (let i = 0; i < orderedIds.length; i++) {
+      await client.query('UPDATE destinations SET sort_order = $1, updated_at = NOW() WHERE id = $2', [i + 1, orderedIds[i]]);
+    }
+    await client.query('COMMIT');
+    clearPublicCache();
+    notifyAdminActivity({
+      action: 'Reordered destination packages',
+      category: 'Destinations',
+      severity: 'info',
+      summary: `Updated display order for ${orderedIds.length} destination packages.`,
+      ip: req.ip || '',
+    });
+    res.json({ success: true });
+  } catch (e) {
+    if (client) await client.query('ROLLBACK');
+    res.status(500).json({ success: false, error: e.message });
   } finally {
     if (client) client.release();
   }
@@ -2071,30 +2248,35 @@ app.put('/admin/api/destinations/:id', requireAdmin, upload.single('hero_file'),
 
 app.post('/admin/api/destinations/:id/move', requireAdmin, async (req, res) => {
   const { direction } = req.body || {};
-  if (!/^\d+$/.test(req.params.id) || !['up', 'down'].includes(direction)) {
+  if (!/^\d+$/.test(req.params.id) || !['up', 'down', 'top', 'bottom'].includes(direction)) {
     return res.status(400).json({ success: false, error: 'Choose a valid destination and direction.' });
   }
+  const targetId = Number(req.params.id);
   let client;
   try {
     client = await pool.connect();
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('vasudhaiva-dest-order'))");
-    const currentResult = await client.query('SELECT id, sort_order FROM destinations WHERE id = $1 FOR UPDATE', [req.params.id]);
-    if (!currentResult.rowCount) {
+    const rowsResult = await client.query('SELECT id FROM destinations ORDER BY sort_order ASC, id ASC FOR UPDATE');
+    const ids = rowsResult.rows.map(r => Number(r.id));
+    const idx = ids.indexOf(targetId);
+    if (idx === -1) {
       await client.query('ROLLBACK');
       return res.status(404).json({ success: false, error: 'Destination not found.' });
     }
-    const current = currentResult.rows[0];
-    const comparison = direction === 'up' ? '<' : '>';
-    const ordering = direction === 'up' ? 'DESC' : 'ASC';
-    const neighborResult = await client.query(
-      `SELECT id, sort_order FROM destinations WHERE sort_order ${comparison} $1 ORDER BY sort_order ${ordering}, id ${ordering} LIMIT 1 FOR UPDATE`,
-      [current.sort_order]
-    );
-    if (neighborResult.rowCount) {
-      const neighbor = neighborResult.rows[0];
-      await client.query('UPDATE destinations SET sort_order = $1, updated_at = NOW() WHERE id = $2', [neighbor.sort_order, current.id]);
-      await client.query('UPDATE destinations SET sort_order = $1, updated_at = NOW() WHERE id = $2', [current.sort_order, neighbor.id]);
+    if (direction === 'up' && idx > 0) {
+      [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
+    } else if (direction === 'down' && idx < ids.length - 1) {
+      [ids[idx], ids[idx + 1]] = [ids[idx + 1], ids[idx]];
+    } else if (direction === 'top' && idx > 0) {
+      ids.splice(idx, 1);
+      ids.unshift(targetId);
+    } else if (direction === 'bottom' && idx < ids.length - 1) {
+      ids.splice(idx, 1);
+      ids.push(targetId);
+    }
+    for (let i = 0; i < ids.length; i++) {
+      await client.query('UPDATE destinations SET sort_order = $1, updated_at = NOW() WHERE id = $2', [i + 1, ids[i]]);
     }
     await client.query('COMMIT');
     clearPublicCache();

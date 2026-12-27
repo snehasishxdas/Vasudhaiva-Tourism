@@ -1037,115 +1037,428 @@ async function deleteContact(id) {
   }
 }
 
-// ---------- Destinations (rich package manager) ----------
+// ---------- Destinations (full visual package manager) ----------
 let currentDestinations = [];
+let destFilterBound = false;
+let destDragSourceId = null;
+let dmAbort = null;
+
+function bindDestinationFilters() {
+  if (destFilterBound) return;
+  destFilterBound = true;
+  document.getElementById('destSearch')?.addEventListener('input', renderDestinationsGrid);
+  document.getElementById('destRegionFilter')?.addEventListener('change', renderDestinationsGrid);
+}
+
+function updateDestinationRegionOptions() {
+  const sel = document.getElementById('destRegionFilter');
+  if (!sel) return;
+  const prev = sel.value || 'all';
+  const regions = [...new Set(currentDestinations.map(d => d.region).filter(Boolean))].sort();
+  sel.innerHTML = `<option value="all">All regions (${currentDestinations.length})</option>` +
+    regions.map(r => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('');
+  sel.value = regions.includes(prev) ? prev : 'all';
+}
+
 async function loadDestinations() {
+  bindDestinationFilters();
   try {
     const data = await api('/admin/api/destinations');
     currentDestinations = data.destinations || [];
-    const grid = document.getElementById('destinationsGrid');
-    if (!grid) return;
-    if (!currentDestinations.length) {
-      grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;"><span class="emoji">🏔️</span><p>No destination packages yet.</p></div>';
-      return;
-    }
-    grid.innerHTML = currentDestinations.map((d, index) => `
-      <article class="team-admin-card">
-        <div class="team-admin-photo" style="aspect-ratio:16/10;">
-          <img src="${escapeHtml(d.hero_image || '')}" alt="${escapeHtml(d.name)}">
+    updateDestinationRegionOptions();
+    renderDestinationsGrid();
+  } catch (e) { toast(e.message, true); }
+}
+
+function renderDestinationsGrid() {
+  const grid = document.getElementById('destinationsGrid');
+  if (!grid) return;
+  const q = (document.getElementById('destSearch')?.value || '').trim().toLowerCase();
+  const regionFilter = document.getElementById('destRegionFilter')?.value || 'all';
+  const isFiltered = Boolean(q) || regionFilter !== 'all';
+
+  const list = currentDestinations.filter(d => {
+    if (regionFilter !== 'all' && d.region !== regionFilter) return false;
+    if (!q) return true;
+    return [d.name, d.code, d.region, d.duration, d.slug, d.price_display]
+      .some(v => String(v || '').toLowerCase().includes(q));
+  });
+
+  if (!list.length) {
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><span class="emoji">🏔️</span><p>${currentDestinations.length ? 'No destinations match your search/filter.' : 'No destination packages yet.'}</p></div>`;
+    return;
+  }
+
+  grid.innerHTML = list.map(d => {
+    const index = currentDestinations.findIndex(item => item.id === d.id);
+    const isFirst = index === 0;
+    const isLast = index === currentDestinations.length - 1;
+    const glanceCount = Array.isArray(d.glance_rows) ? d.glance_rows.length : 0;
+    const itinCount = Array.isArray(d.itinerary) ? d.itinerary.length : 0;
+    return `
+      <article class="team-admin-card dest-card-wrap" data-dest-id="${d.id}" draggable="${isFiltered ? 'false' : 'true'}">
+        <div class="team-admin-photo dest-photo-wrap" style="aspect-ratio:16/10;">
+          ${d.hero_image
+            ? `<img src="${escapeHtml(d.hero_image)}" alt="${escapeHtml(d.name)}">`
+            : `<div style="display:grid;place-items:center;height:100%;color:#64748b;font-size:12px;">No hero image</div>`}
+          <span class="dest-order-badge">#${index + 1}</span>
+          ${isFiltered ? '' : `<span class="dest-drag-handle" title="Drag to reorder">⠿ Drag</span>`}
         </div>
         <div class="team-admin-info">
           <strong>${escapeHtml(d.name)}</strong>
           <span>${escapeHtml(d.region)} · ${escapeHtml(d.duration || 'Custom')}</span>
-          <span style="font-family:monospace;font-size:11px;">${escapeHtml(d.code || '')} · ${escapeHtml(d.price_display || 'On Request')}</span>
-          <div class="team-admin-meta">
-            <span class="t-badge t-badge-${d.is_visible ? 'true' : 'false'}">${d.is_visible ? 'Live' : 'Hidden'}</span>
-            ${d.is_featured_home ? '<span class="t-badge t-badge-true">Home</span>' : ''}
+          <span style="font-family:monospace;font-size:11px;">${escapeHtml(d.code || 'No Code')} · ${escapeHtml(d.price_display || 'On Request')}</span>
+          <span style="font-size:11px;opacity:.8;">${glanceCount} glance rows · ${itinCount} itinerary days</span>
+          <div class="team-admin-meta" style="flex-wrap:wrap;">
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <button type="button" class="dest-toggle-pill ${d.is_visible ? 'is-on' : 'is-off'}" title="Toggle Live/Hidden" onclick="quickToggleDestination(${d.id}, 'is_visible', ${!d.is_visible})">${d.is_visible ? '● Live' : '○ Hidden'}</button>
+              <button type="button" class="dest-toggle-pill ${d.is_featured_home ? 'is-home' : 'is-off'}" title="Toggle Featured on Home page" onclick="quickToggleDestination(${d.id}, 'is_featured_home', ${!d.is_featured_home})">${d.is_featured_home ? '★ Home' : '☆ Home'}</button>
+            </div>
             <a href="/destination/${encodeURIComponent(d.slug)}" target="_blank" style="font-size:11px;color:var(--primary);font-weight:700;">Preview ↗</a>
           </div>
         </div>
         <footer class="team-admin-footer">
           <div class="team-admin-actions">
-            <button type="button" class="btn-icon reorder" title="Move up" ${index === 0 ? 'disabled' : ''} onclick="moveDestination(${d.id}, 'up')">↑</button>
-            <button type="button" class="btn-icon reorder" title="Move down" ${index === currentDestinations.length - 1 ? 'disabled' : ''} onclick="moveDestination(${d.id}, 'down')">↓</button>
+            <button type="button" class="btn-icon reorder" title="Move to top" ${isFirst ? 'disabled' : ''} onclick="moveDestination(${d.id}, 'top')">⤒</button>
+            <button type="button" class="btn-icon reorder" title="Move up" ${isFirst ? 'disabled' : ''} onclick="moveDestination(${d.id}, 'up')">↑</button>
+            <button type="button" class="btn-icon reorder" title="Move down" ${isLast ? 'disabled' : ''} onclick="moveDestination(${d.id}, 'down')">↓</button>
+            <button type="button" class="btn-icon reorder" title="Move to bottom" ${isLast ? 'disabled' : ''} onclick="moveDestination(${d.id}, 'bottom')">⤓</button>
           </div>
           <div class="team-admin-actions">
+            <button type="button" class="btn-icon reorder" title="Duplicate package" onclick="duplicateDestination(${d.id})">⧉</button>
             <button type="button" class="btn-icon edit" title="Edit package" onclick="openDestinationModal(${d.id})">✎</button>
             <button type="button" class="btn-icon del" title="Delete package" onclick="deleteDestination(${d.id})">🗑</button>
           </div>
         </footer>
       </article>
-    `).join('');
+    `;
+  }).join('');
+
+  if (!isFiltered) wireDestinationDragAndDrop(grid);
+}
+
+function wireDestinationDragAndDrop(grid) {
+  grid.querySelectorAll('.dest-card-wrap').forEach(card => {
+    card.addEventListener('dragstart', e => {
+      destDragSourceId = Number(card.dataset.destId);
+      card.classList.add('is-dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', String(destDragSourceId)); } catch {}
+    });
+    card.addEventListener('dragend', () => {
+      card.classList.remove('is-dragging');
+      grid.querySelectorAll('.dest-card-wrap').forEach(c => c.classList.remove('is-drag-over'));
+      destDragSourceId = null;
+    });
+    card.addEventListener('dragover', e => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      if (Number(card.dataset.destId) !== destDragSourceId) card.classList.add('is-drag-over');
+    });
+    card.addEventListener('dragleave', () => card.classList.remove('is-drag-over'));
+    card.addEventListener('drop', async e => {
+      e.preventDefault();
+      card.classList.remove('is-drag-over');
+      const targetId = Number(card.dataset.destId);
+      if (!destDragSourceId || destDragSourceId === targetId) return;
+      const ids = currentDestinations.map(d => d.id);
+      const fromIdx = ids.indexOf(destDragSourceId);
+      const toIdx = ids.indexOf(targetId);
+      if (fromIdx === -1 || toIdx === -1) return;
+      const [moved] = ids.splice(fromIdx, 1);
+      ids.splice(toIdx, 0, moved);
+      try {
+        await api('/admin/api/destinations/reorder', { method: 'POST', body: JSON.stringify({ ids }) });
+        await loadDestinations();
+        toast('Destination order saved and live');
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+}
+
+async function quickToggleDestination(id, field, nextVal) {
+  try {
+    await api(`/admin/api/destinations/${id}/quick`, {
+      method: 'PATCH',
+      body: JSON.stringify({ [field]: nextVal }),
+    });
+    await loadDestinations();
+    toast(field === 'is_visible'
+      ? (nextVal ? 'Destination is now Live' : 'Destination hidden')
+      : (nextVal ? 'Featured on Home page' : 'Removed from Home featured'));
   } catch (e) { toast(e.message, true); }
+}
+
+async function duplicateDestination(id) {
+  try {
+    const res = await api(`/admin/api/destinations/${id}/duplicate`, { method: 'POST' });
+    await loadDestinations();
+    await loadStats();
+    toast(`Draft copy created: ${res.destination?.name || 'Package'}`);
+  } catch (e) { toast(e.message, true); }
+}
+
+function makeSlug(value) {
+  return String(value || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 100);
 }
 
 function openDestinationModal(destId = null) {
   const d = destId ? currentDestinations.find(item => item.id === destId) : null;
   const isEdit = Boolean(d);
-  const highlightsText = (Array.isArray(d?.highlights) ? d.highlights : ['Comfortable stays', 'Private transfers', 'Guided sightseeing', 'Responsible pacing']).join('\n');
-  const inclusionsText = (Array.isArray(d?.inclusions) ? d.inclusions : ['Daily breakfast and welcome drink on arrival', 'Comfortable stays as per plan', 'Private transfers and sightseeing', 'Continuous on-ground assistance']).join('\n');
-  const exclusionsText = (Array.isArray(d?.exclusions) ? d.exclusions : ['Airfare / train tickets', 'Unspecified lunches and dinners', 'Personal expenses and camera fees', 'Applicable GST']).join('\n');
-  const glanceJson = JSON.stringify(Array.isArray(d?.glance_rows) && d.glance_rows.length ? d.glance_rows : [
-    { day: 'Day 1', plan: 'Arrival Pickup + Local Orientation + Evening Leisure', stay: 'Main Hub' },
-    { day: 'Day 2', plan: 'Signature Sightseeing & Village Walk', stay: 'Main Hub' },
-    { day: 'Day 3', plan: 'Departure Drop', stay: '—' },
-  ], null, 2);
-  const itineraryJson = JSON.stringify(Array.isArray(d?.itinerary) && d.itinerary.length ? d.itinerary : [
-    { day: 'DAY 01', title: 'Arrival & Local Welcome', description: 'Meet our local host on arrival, settle in, and explore at an unhurried pace.', stay: 'Main Hub', meals: 'Welcome drink' },
-  ], null, 2);
-  const galleryJson = JSON.stringify(Array.isArray(d?.gallery_images) ? d.gallery_images : [], null, 2);
+  const existingRegions = [...new Set(['North Himalaya', 'Trans-Himalaya', 'East & North-East', 'Islands', ...currentDestinations.map(x => x.region).filter(Boolean)])];
+
+  const state = {
+    highlights: (Array.isArray(d?.highlights) ? d.highlights : ['Comfortable stays', 'Private transfers', 'Guided sightseeing', 'Responsible pacing']).map(String),
+    inclusions: (Array.isArray(d?.inclusions) ? d.inclusions : ['Daily breakfast and welcome drink on arrival', 'Comfortable stays as per plan', 'Private transfers and sightseeing', 'Continuous on-ground assistance']).map(String),
+    exclusions: (Array.isArray(d?.exclusions) ? d.exclusions : ['Airfare / train tickets', 'Unspecified lunches and dinners', 'Personal expenses and camera fees', 'Applicable GST']).map(String),
+    glance_rows: (Array.isArray(d?.glance_rows) && d.glance_rows.length ? d.glance_rows : [
+      { day: 'Day 01', plan: 'Arrival Pickup + Local Orientation + Evening Leisure', stay: 'Main Hub' },
+      { day: 'Day 02', plan: 'Signature Sightseeing & Village Walk', stay: 'Main Hub' },
+      { day: 'Day 03', plan: 'Departure Drop', stay: 'Departure' },
+    ]).map(r => ({ day: r?.day || '', plan: r?.plan || '', stay: r?.stay || '' })),
+    itinerary: (Array.isArray(d?.itinerary) && d.itinerary.length ? d.itinerary : [
+      { day: 'DAY 01', title: 'Arrival & Local Welcome', description: 'Meet our local host on arrival, settle in, and explore at an unhurried pace.', stay: 'Main Hub', meals: 'Welcome drink' },
+    ]).map(it => ({ day: it?.day || '', title: it?.title || '', description: it?.description || '', stay: it?.stay || '', meals: it?.meals || '' })),
+    gallery_images: (Array.isArray(d?.gallery_images) ? d.gallery_images : []).map(g => ({ caption: g?.caption || '', image: g?.image || '' })),
+    clearHero: false,
+  };
 
   const html = `
     <div class="modal-header">
       <h3>${isEdit ? `Edit Destination: ${escapeHtml(d.name)}` : 'Add Destination Package'}</h3>
       <button type="button" id="genericClose" class="modal-close">&times;</button>
     </div>
+    <div class="dm-tabs" role="tablist">
+      <button type="button" class="dm-tab active" data-dm-tab="basics">Basics &amp; Hero</button>
+      <button type="button" class="dm-tab" data-dm-tab="lists">Highlights &amp; In/Excludes</button>
+      <button type="button" class="dm-tab" data-dm-tab="glance">Trip at a Glance (<span id="dmGlanceCount">${state.glance_rows.length}</span>)</button>
+      <button type="button" class="dm-tab" data-dm-tab="itinerary">Itinerary Days (<span id="dmItinCount">${state.itinerary.length}</span>)</button>
+      <button type="button" class="dm-tab" data-dm-tab="gallery">Gallery (<span id="dmGalleryCount">${state.gallery_images.length}</span>)</button>
+      <button type="button" class="dm-tab" data-dm-tab="policies">Policies &amp; Terms</button>
+    </div>
     <div class="modal-body">
-      <div class="form-group"><label>Destination Name *</label><input id="dmName" value="${escapeHtml(d?.name || '')}" placeholder="e.g. Kashmir Valley Serenity"></div>
-      <div class="form-group"><label>URL Slug *</label><input id="dmSlug" value="${escapeHtml(d?.slug || '')}" placeholder="e.g. kashmir"></div>
-      <div class="form-group"><label>Package Code</label><input id="dmCode" value="${escapeHtml(d?.code || 'VT-IND-01')}"></div>
-      <div class="form-group"><label>Region</label><input id="dmRegion" value="${escapeHtml(d?.region || 'North Himalaya')}" placeholder="North Himalaya / Trans-Himalaya / East & North-East / Islands"></div>
-      <div class="form-group"><label>Duration</label><input id="dmDuration" value="${escapeHtml(d?.duration || '4 Nights 5 Days')}"></div>
-      <div class="form-group"><label>Night Stays Pill</label><input id="dmNights" value="${escapeHtml(d?.nights_summary || '')}" placeholder="e.g. 2N Port Blair · 2N Havelock"></div>
-      <div class="form-group"><label>Trip Type Badge</label><input id="dmType" value="${escapeHtml(d?.trip_type || 'Responsible Journey')}"></div>
-      <div class="form-group"><label>Starting Price Display</label><input id="dmPrice" value="${escapeHtml(d?.price_display || 'On Request')}" placeholder="e.g. ₹14,500 or On Request"></div>
-      <div class="form-group"><label>Price Note</label><input id="dmPriceNote" value="${escapeHtml(d?.price_note || 'Varies by travel date & season')}"></div>
-      <div class="form-group"><label>Short Overview Description</label><textarea id="dmDesc" rows="3">${escapeHtml(d?.short_description || '')}</textarea></div>
-      <div class="form-group">
-        <label>Hero Image Upload (JPG/JPEG/PNG) or URL</label>
-        <input type="file" id="dmHeroFile" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
-        <input id="dmHeroUrl" style="margin-top:6px;" value="${escapeHtml(d?.hero_image || '')}" placeholder="https://...">
+      <!-- Basics -->
+      <div class="dm-pane" data-dm-pane="basics">
+        <div class="dm-grid-2">
+          <div class="form-group"><label>Destination Name *</label><input id="dmName" value="${escapeHtml(d?.name || '')}" placeholder="e.g. Kashmir Tulip Festival & Vaishnodevi"></div>
+          <div class="form-group"><label>URL Slug *</label>
+            <div class="dm-slug-row">
+              <input id="dmSlug" value="${escapeHtml(d?.slug || '')}" placeholder="e.g. kashmir-tulip-festival-k008">
+              <button type="button" class="btn btn-outline btn-sm" id="dmAutoSlug">Auto</button>
+            </div>
+          </div>
+        </div>
+        <div class="dm-grid-3">
+          <div class="form-group"><label>Package Code</label><input id="dmCode" value="${escapeHtml(d?.code || 'CODE: ')}" placeholder="e.g. CODE: 154"></div>
+          <div class="form-group"><label>Region</label><input id="dmRegion" list="dmRegionList" value="${escapeHtml(d?.region || 'North Himalaya')}">
+            <datalist id="dmRegionList">${existingRegions.map(r => `<option value="${escapeHtml(r)}"></option>`).join('')}</datalist>
+          </div>
+          <div class="form-group"><label>Duration</label><input id="dmDuration" value="${escapeHtml(d?.duration || '04 Nights / 05 Days')}"></div>
+        </div>
+        <div class="dm-grid-2">
+          <div class="form-group"><label>Night Stays Pill</label><input id="dmNights" value="${escapeHtml(d?.nights_summary || '')}" placeholder="e.g. 2N Katra · 4N Srinagar · 2N Pahalgam"></div>
+          <div class="form-group"><label>Stay &amp; Meals / Trip Type Badge</label><input id="dmType" value="${escapeHtml(d?.trip_type || 'Responsible Journey')}"></div>
+        </div>
+        <div class="dm-grid-2">
+          <div class="form-group"><label>Starting Price Display</label><input id="dmPrice" value="${escapeHtml(d?.price_display || 'On Request')}" placeholder="e.g. ₹22,500/- or On Request"></div>
+          <div class="form-group"><label>Price Note</label><input id="dmPriceNote" value="${escapeHtml(d?.price_note || 'Varies by travel date & season')}"></div>
+        </div>
+        <div class="form-group"><label>Short Overview Description</label><textarea id="dmDesc" rows="3">${escapeHtml(d?.short_description || '')}</textarea></div>
+        <div class="form-group">
+          <label>Hero Image Upload (JPG/JPEG/PNG) or URL</label>
+          <input type="file" id="dmHeroFile" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
+          <input id="dmHeroUrl" style="margin-top:6px;" value="${escapeHtml(d?.hero_image || '')}" placeholder="https://...">
+          <div class="dm-hero-preview" id="dmHeroPreviewWrap">
+            ${d?.hero_image ? `<img id="dmHeroPreviewImg" src="${escapeHtml(d.hero_image)}" alt="Hero preview">` : '<img id="dmHeroPreviewImg" style="display:none;" alt="Hero preview">'}
+            <button type="button" class="btn btn-outline btn-sm" id="dmClearHero">Remove Image</button>
+          </div>
+        </div>
+        <div class="dm-grid-2">
+          <div class="form-group"><label>Visibility</label><select id="dmVisible"><option value="true" ${!d || d.is_visible ? 'selected' : ''}>Live (Visible on website)</option><option value="false" ${d && !d.is_visible ? 'selected' : ''}>Hidden (Draft)</option></select></div>
+          <div class="form-group" style="display:flex;align-items:flex-end;"><label class="checkbox-inline"><input type="checkbox" id="dmFeatured" ${d?.is_featured_home ? 'checked' : ''}> Feature on Home page</label></div>
+        </div>
       </div>
-      <div class="form-group"><label>Highlights (one per line)</label><textarea id="dmHighlights" rows="3">${escapeHtml(highlightsText)}</textarea></div>
-      <div class="form-group"><label>Package Includes (one per line)</label><textarea id="dmInclusions" rows="4">${escapeHtml(inclusionsText)}</textarea></div>
-      <div class="form-group"><label>Package Excludes (one per line)</label><textarea id="dmExclusions" rows="4">${escapeHtml(exclusionsText)}</textarea></div>
-      <div class="form-group"><label>Trip at a Glance Table (JSON array)</label><textarea id="dmGlance" rows="5" style="font-family:monospace;font-size:12px;">${escapeHtml(glanceJson)}</textarea></div>
-      <div class="form-group"><label>Detailed Itinerary Accordion (JSON array)</label><textarea id="dmItinerary" rows="6" style="font-family:monospace;font-size:12px;">${escapeHtml(itineraryJson)}</textarea></div>
-      <div class="form-group"><label>Carousel Gallery Images (JSON array of {caption, image})</label><textarea id="dmGallery" rows="4" style="font-family:monospace;font-size:12px;">${escapeHtml(galleryJson)}</textarea></div>
-      <div class="form-group"><label class="checkbox-inline"><input type="checkbox" id="dmFeatured" ${d?.is_featured_home ? 'checked' : ''}> Feature on Home page</label></div>
-      <div class="form-group"><label>Visibility</label><select id="dmVisible"><option value="true" ${!d || d.is_visible ? 'selected' : ''}>Live</option><option value="false" ${d && !d.is_visible ? 'selected' : ''}>Hidden</option></select></div>
+
+      <!-- Lists: Highlights, Inclusions, Exclusions -->
+      <div class="dm-pane hide" data-dm-pane="lists">
+        <div class="dm-section-head"><h4>Holiday Plan Highlights (shown on card)</h4><button type="button" class="btn btn-outline btn-sm" data-dm-add="highlights">+ Add Highlight</button></div>
+        <div class="dm-list" id="dmHighlightsList"></div>
+        <div class="dm-section-head"><h4>Package Includes</h4><button type="button" class="btn btn-outline btn-sm" data-dm-add="inclusions">+ Add Inclusion</button></div>
+        <div class="dm-list" id="dmInclusionsList"></div>
+        <div class="dm-section-head"><h4>Package Excludes</h4><button type="button" class="btn btn-outline btn-sm" data-dm-add="exclusions">+ Add Exclusion</button></div>
+        <div class="dm-list" id="dmExclusionsList"></div>
+      </div>
+
+      <!-- Trip at a Glance -->
+      <div class="dm-pane hide" data-dm-pane="glance">
+        <div class="dm-section-head"><h4>Trip at a Glance Table Rows</h4><button type="button" class="btn btn-outline btn-sm" data-dm-add="glance_rows">+ Add Day Row</button></div>
+        <p class="modal-hint" style="margin-bottom:10px;">Use <code>+</code> between stops inside “Tour / Sightseeing” to show styled orange plus dividers on the website.</p>
+        <div class="dm-list" id="dmGlanceList"></div>
+      </div>
+
+      <!-- Detailed Itinerary -->
+      <div class="dm-pane hide" data-dm-pane="itinerary">
+        <div class="dm-section-head"><h4>Detailed Day-by-Day Itinerary Accordion</h4><button type="button" class="btn btn-outline btn-sm" data-dm-add="itinerary">+ Add Itinerary Day</button></div>
+        <div class="dm-list" id="dmItineraryList"></div>
+      </div>
+
+      <!-- Gallery -->
+      <div class="dm-pane hide" data-dm-pane="gallery">
+        <div class="dm-section-head"><h4>Carousel Gallery Photos</h4><button type="button" class="btn btn-outline btn-sm" data-dm-add="gallery_images">+ Add Photo</button></div>
+        <p class="modal-hint" style="margin-bottom:10px;">Upload JPG/PNG directly (saved to Media Library) or paste any image URL. Drag/arrow buttons control slide order.</p>
+        <div class="dm-list" id="dmGalleryList"></div>
+      </div>
+
+      <!-- Policies -->
+      <div class="dm-pane hide" data-dm-pane="policies">
+        <div class="form-group"><label>Note &amp; Child Policy</label><textarea id="dmNotesPolicy" rows="6" placeholder="Child policy, tentative programme notes, extra charges...">${escapeHtml(d?.notes_policy || '')}</textarea></div>
+        <div class="form-group"><label>Payment Terms, Cancellation Rules, Contacts &amp; Offices</label><textarea id="dmPaymentTerms" rows="10" placeholder="Advance %, final payment, cancellation rules, contact numbers, office addresses...">${escapeHtml(d?.payment_terms || '')}</textarea></div>
+      </div>
     </div>
     <div class="modal-footer">
       <button type="button" class="btn btn-outline" onclick="closeGenericModal()">Cancel</button>
       <button type="button" class="btn btn-primary" id="save-btn">${isEdit ? 'Save Destination' : 'Add Destination'}</button>
     </div>
   `;
+
+  function updateTabCounts() {
+    const gc = document.getElementById('dmGlanceCount');
+    const ic = document.getElementById('dmItinCount');
+    const pc = document.getElementById('dmGalleryCount');
+    if (gc) gc.textContent = state.glance_rows.length;
+    if (ic) ic.textContent = state.itinerary.length;
+    if (pc) pc.textContent = state.gallery_images.length;
+  }
+
+  function renderSimpleList(key, containerId, placeholder) {
+    const wrap = document.getElementById(containerId);
+    if (!wrap) return;
+    const arr = state[key];
+    if (!arr.length) {
+      wrap.innerHTML = `<p class="modal-hint">No items yet. Click Add above.</p>`;
+      return;
+    }
+    wrap.innerHTML = arr.map((val, i) => `
+      <div class="dm-item-row">
+        <input type="text" value="${escapeHtml(val)}" placeholder="${escapeHtml(placeholder)}" data-slist="${key}" data-idx="${i}">
+        <div class="dm-row-actions">
+          <button type="button" class="btn-icon reorder" title="Move up" ${i === 0 ? 'disabled' : ''} data-act="up" data-slist="${key}" data-idx="${i}">↑</button>
+          <button type="button" class="btn-icon reorder" title="Move down" ${i === arr.length - 1 ? 'disabled' : ''} data-act="down" data-slist="${key}" data-idx="${i}">↓</button>
+          <button type="button" class="btn-icon del" title="Delete" data-act="del" data-slist="${key}" data-idx="${i}">×</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderGlanceList() {
+    const wrap = document.getElementById('dmGlanceList');
+    if (!wrap) return;
+    const arr = state.glance_rows;
+    updateTabCounts();
+    if (!arr.length) { wrap.innerHTML = '<p class="modal-hint">No rows yet. Click "+ Add Day Row" above.</p>'; return; }
+    wrap.innerHTML = arr.map((row, i) => `
+      <div class="dm-glance-row">
+        <input type="text" value="${escapeHtml(row.day)}" placeholder="Day 01" data-obj="glance_rows" data-field="day" data-idx="${i}">
+        <input type="text" value="${escapeHtml(row.plan)}" placeholder="Place A + Place B + Sightseeing" data-obj="glance_rows" data-field="plan" data-idx="${i}">
+        <input type="text" value="${escapeHtml(row.stay)}" placeholder="Night Stay" data-obj="glance_rows" data-field="stay" data-idx="${i}">
+        <div class="dm-row-actions">
+          <button type="button" class="btn-icon reorder" title="Move up" ${i === 0 ? 'disabled' : ''} data-act="up" data-slist="glance_rows" data-idx="${i}">↑</button>
+          <button type="button" class="btn-icon reorder" title="Move down" ${i === arr.length - 1 ? 'disabled' : ''} data-act="down" data-slist="glance_rows" data-idx="${i}">↓</button>
+          <button type="button" class="btn-icon reorder" title="Duplicate row" data-act="dup" data-slist="glance_rows" data-idx="${i}">⧉</button>
+          <button type="button" class="btn-icon del" title="Delete row" data-act="del" data-slist="glance_rows" data-idx="${i}">×</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderItineraryList() {
+    const wrap = document.getElementById('dmItineraryList');
+    if (!wrap) return;
+    const arr = state.itinerary;
+    updateTabCounts();
+    if (!arr.length) { wrap.innerHTML = '<p class="modal-hint">No itinerary days yet. Click "+ Add Itinerary Day" above.</p>'; return; }
+    wrap.innerHTML = arr.map((it, i) => `
+      <div class="dm-day-card">
+        <div class="dm-day-head">
+          <input type="text" value="${escapeHtml(it.day)}" placeholder="DAY 01" data-obj="itinerary" data-field="day" data-idx="${i}">
+          <input type="text" value="${escapeHtml(it.title)}" placeholder="Day Title" data-obj="itinerary" data-field="title" data-idx="${i}">
+          <div class="dm-row-actions">
+            <button type="button" class="btn-icon reorder" title="Move up" ${i === 0 ? 'disabled' : ''} data-act="up" data-slist="itinerary" data-idx="${i}">↑</button>
+            <button type="button" class="btn-icon reorder" title="Move down" ${i === arr.length - 1 ? 'disabled' : ''} data-act="down" data-slist="itinerary" data-idx="${i}">↓</button>
+            <button type="button" class="btn-icon reorder" title="Duplicate day" data-act="dup" data-slist="itinerary" data-idx="${i}">⧉</button>
+            <button type="button" class="btn-icon del" title="Delete day" data-act="del" data-slist="itinerary" data-idx="${i}">×</button>
+          </div>
+        </div>
+        <textarea rows="3" placeholder="Detailed day description..." data-obj="itinerary" data-field="description" data-idx="${i}">${escapeHtml(it.description)}</textarea>
+        <div class="dm-day-meta">
+          <input type="text" value="${escapeHtml(it.stay)}" placeholder="Night Stay (e.g. Srinagar)" data-obj="itinerary" data-field="stay" data-idx="${i}">
+          <input type="text" value="${escapeHtml(it.meals)}" placeholder="Meals (e.g. AP (All Meals))" data-obj="itinerary" data-field="meals" data-idx="${i}">
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderGalleryList() {
+    const wrap = document.getElementById('dmGalleryList');
+    if (!wrap) return;
+    const arr = state.gallery_images;
+    updateTabCounts();
+    if (!arr.length) { wrap.innerHTML = '<p class="modal-hint">No gallery slides yet. Click "+ Add Photo" above.</p>'; return; }
+    wrap.innerHTML = arr.map((g, i) => `
+      <div class="dm-gallery-card">
+        <div class="dm-gallery-thumb">
+          ${g.image ? `<img src="${escapeHtml(g.image)}" alt="Slide ${i + 1}">` : 'No image'}
+        </div>
+        <div class="dm-gallery-fields">
+          <input type="text" value="${escapeHtml(g.caption)}" placeholder="Photo caption" data-obj="gallery_images" data-field="caption" data-idx="${i}">
+          <div class="dm-gallery-url-row">
+            <input type="text" value="${escapeHtml(g.image)}" placeholder="Image URL (https://... or /api/media/...)" data-obj="gallery_images" data-field="image" data-idx="${i}">
+            <label class="btn btn-outline btn-sm" style="cursor:pointer;white-space:nowrap;margin:0;text-transform:none;letter-spacing:0;">
+              Upload
+              <input type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden data-gallery-upload="${i}">
+            </label>
+          </div>
+        </div>
+        <div class="dm-row-actions">
+          <button type="button" class="btn-icon reorder" title="Move up" ${i === 0 ? 'disabled' : ''} data-act="up" data-slist="gallery_images" data-idx="${i}">↑</button>
+          <button type="button" class="btn-icon reorder" title="Move down" ${i === arr.length - 1 ? 'disabled' : ''} data-act="down" data-slist="gallery_images" data-idx="${i}">↓</button>
+          <button type="button" class="btn-icon del" title="Delete slide" data-act="del" data-slist="gallery_images" data-idx="${i}">×</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderAllEditors() {
+    renderSimpleList('highlights', 'dmHighlightsList', 'Highlight badge text');
+    renderSimpleList('inclusions', 'dmInclusionsList', 'Included service...');
+    renderSimpleList('exclusions', 'dmExclusionsList', 'Excluded item...');
+    renderGlanceList();
+    renderItineraryList();
+    renderGalleryList();
+  }
+
+  function reRenderKey(key) {
+    if (key === 'highlights') renderSimpleList('highlights', 'dmHighlightsList', 'Highlight badge text');
+    else if (key === 'inclusions') renderSimpleList('inclusions', 'dmInclusionsList', 'Included service...');
+    else if (key === 'exclusions') renderSimpleList('exclusions', 'dmExclusionsList', 'Excluded item...');
+    else if (key === 'glance_rows') renderGlanceList();
+    else if (key === 'itinerary') renderItineraryList();
+    else if (key === 'gallery_images') renderGalleryList();
+  }
+
   openGenericModal(html, async () => {
     const name = document.getElementById('dmName').value.trim();
-    if (!name) { toast('Enter a destination name.', true); return false; }
-    const lines = id => document.getElementById(id).value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    let glance, itinerary, gallery;
-    try {
-      glance = JSON.parse(document.getElementById('dmGlance').value || '[]');
-      itinerary = JSON.parse(document.getElementById('dmItinerary').value || '[]');
-      gallery = JSON.parse(document.getElementById('dmGallery').value || '[]');
-    } catch {
-      toast('Invalid JSON in Trip at a Glance, Itinerary, or Gallery field.', true);
-      return false;
-    }
+    const slugVal = makeSlug(document.getElementById('dmSlug').value.trim() || name);
+    if (!name || !slugVal) { toast('Enter a valid destination name and URL slug.', true); return false; }
+
     const fd = new FormData();
     fd.append('name', name);
-    fd.append('slug', document.getElementById('dmSlug').value.trim() || name);
+    fd.append('slug', slugVal);
     fd.append('code', document.getElementById('dmCode').value.trim());
     fd.append('region', document.getElementById('dmRegion').value.trim());
     fd.append('duration', document.getElementById('dmDuration').value.trim());
@@ -1155,12 +1468,17 @@ function openDestinationModal(destId = null) {
     fd.append('price_note', document.getElementById('dmPriceNote').value.trim());
     fd.append('short_description', document.getElementById('dmDesc').value.trim());
     fd.append('hero_image', document.getElementById('dmHeroUrl').value.trim());
-    fd.append('highlights', JSON.stringify(lines('dmHighlights')));
-    fd.append('inclusions', JSON.stringify(lines('dmInclusions')));
-    fd.append('exclusions', JSON.stringify(lines('dmExclusions')));
-    fd.append('glance_rows', JSON.stringify(glance));
-    fd.append('itinerary', JSON.stringify(itinerary));
-    fd.append('gallery_images', JSON.stringify(gallery));
+    if (state.clearHero && !document.getElementById('dmHeroFile').files[0] && !document.getElementById('dmHeroUrl').value.trim()) {
+      fd.append('clear_hero_image', 'true');
+    }
+    fd.append('highlights', JSON.stringify(state.highlights.map(s => s.trim()).filter(Boolean)));
+    fd.append('inclusions', JSON.stringify(state.inclusions.map(s => s.trim()).filter(Boolean)));
+    fd.append('exclusions', JSON.stringify(state.exclusions.map(s => s.trim()).filter(Boolean)));
+    fd.append('glance_rows', JSON.stringify(state.glance_rows.filter(r => r.day.trim() || r.plan.trim() || r.stay.trim())));
+    fd.append('itinerary', JSON.stringify(state.itinerary.filter(it => it.day.trim() || it.title.trim() || it.description.trim())));
+    fd.append('gallery_images', JSON.stringify(state.gallery_images.filter(g => g.image.trim())));
+    fd.append('notes_policy', document.getElementById('dmNotesPolicy').value.trim());
+    fd.append('payment_terms', document.getElementById('dmPaymentTerms').value.trim());
     fd.append('is_featured_home', String(document.getElementById('dmFeatured').checked));
     fd.append('is_visible', document.getElementById('dmVisible').value);
     const file = document.getElementById('dmHeroFile').files[0];
@@ -1174,6 +1492,117 @@ function openDestinationModal(destId = null) {
     }
     await loadDestinations();
     await loadStats();
+  }, () => {
+    const content = document.getElementById('genericModalContent');
+    if (dmAbort) dmAbort.abort();
+    dmAbort = new AbortController();
+    const { signal } = dmAbort;
+    content.classList.add('modal-wide');
+    renderAllEditors();
+
+    // Tab switching
+    content.querySelectorAll('[data-dm-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.dmTab;
+        content.querySelectorAll('[data-dm-tab]').forEach(b => b.classList.toggle('active', b === btn));
+        content.querySelectorAll('[data-dm-pane]').forEach(p => p.classList.toggle('hide', p.dataset.dmPane !== target));
+      }, { signal });
+    });
+
+    // Auto-slug button
+    document.getElementById('dmAutoSlug')?.addEventListener('click', () => {
+      document.getElementById('dmSlug').value = makeSlug(document.getElementById('dmName').value);
+    }, { signal });
+
+    // Hero live preview & clear
+    const heroFile = document.getElementById('dmHeroFile');
+    const heroUrl = document.getElementById('dmHeroUrl');
+    const heroPreview = document.getElementById('dmHeroPreviewImg');
+    heroUrl?.addEventListener('input', () => {
+      const v = heroUrl.value.trim();
+      state.clearHero = false;
+      if (v) { heroPreview.src = v; heroPreview.style.display = 'block'; }
+      else { heroPreview.style.display = 'none'; }
+    }, { signal });
+    heroFile?.addEventListener('change', () => {
+      const f = heroFile.files[0];
+      if (!f) return;
+      state.clearHero = false;
+      heroPreview.src = URL.createObjectURL(f);
+      heroPreview.style.display = 'block';
+    }, { signal });
+    document.getElementById('dmClearHero')?.addEventListener('click', () => {
+      heroFile.value = '';
+      heroUrl.value = '';
+      heroPreview.style.display = 'none';
+      state.clearHero = true;
+    }, { signal });
+
+    // Delegated Add buttons
+    content.querySelectorAll('[data-dm-add]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.dmAdd;
+        if (key === 'highlights' || key === 'inclusions' || key === 'exclusions') state[key].push('');
+        else if (key === 'glance_rows') state.glance_rows.push({ day: `Day ${String(state.glance_rows.length + 1).padStart(2, '0')}`, plan: '', stay: '' });
+        else if (key === 'itinerary') state.itinerary.push({ day: `DAY ${String(state.itinerary.length + 1).padStart(2, '0')}`, title: '', description: '', stay: '', meals: '' });
+        else if (key === 'gallery_images') state.gallery_images.push({ caption: '', image: '' });
+        reRenderKey(key);
+      }, { signal });
+    });
+
+    // Delegated input edits
+    content.addEventListener('input', e => {
+      const t = e.target;
+      if (t.dataset.slist && !t.dataset.act) {
+        state[t.dataset.slist][Number(t.dataset.idx)] = t.value;
+      } else if (t.dataset.obj && t.dataset.field) {
+        const idx = Number(t.dataset.idx);
+        state[t.dataset.obj][idx][t.dataset.field] = t.value;
+        if (t.dataset.obj === 'gallery_images' && t.dataset.field === 'image') {
+          const thumb = t.closest('.dm-gallery-card')?.querySelector('.dm-gallery-thumb');
+          if (thumb) thumb.innerHTML = t.value.trim() ? `<img src="${escapeHtml(t.value.trim())}" alt="Slide ${idx + 1}">` : 'No image';
+        }
+      }
+    }, { signal });
+
+    // Delegated gallery image file upload directly to Media Library
+    content.addEventListener('change', async e => {
+      const t = e.target;
+      if (t.dataset.galleryUpload === undefined) return;
+      const file = t.files[0];
+      if (!file) return;
+      const idx = Number(t.dataset.galleryUpload);
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('alt_text', state.gallery_images[idx]?.caption || document.getElementById('dmName').value || 'Destination photo');
+      fd.append('page_slug', 'destinations');
+      try {
+        toast('Uploading photo...');
+        const res = await api('/admin/api/media', { method: 'POST', body: fd });
+        if (res.media?.url) {
+          state.gallery_images[idx].image = res.media.url;
+          renderGalleryList();
+          toast('Photo uploaded to gallery');
+        }
+      } catch (err) { toast(err.message, true); }
+    }, { signal });
+
+    // Delegated move/duplicate/delete buttons inside modal
+    content.addEventListener('click', e => {
+      const btn = e.target.closest('[data-act][data-slist]');
+      if (!btn) return;
+      const key = btn.dataset.slist;
+      const idx = Number(btn.dataset.idx);
+      const act = btn.dataset.act;
+      const arr = state[key];
+      if (act === 'up' && idx > 0) [arr[idx - 1], arr[idx]] = [arr[idx], arr[idx - 1]];
+      else if (act === 'down' && idx < arr.length - 1) [arr[idx], arr[idx + 1]] = [arr[idx + 1], arr[idx]];
+      else if (act === 'dup') {
+        const clone = typeof arr[idx] === 'object' ? { ...arr[idx] } : arr[idx];
+        arr.splice(idx + 1, 0, clone);
+      } else if (act === 'del') arr.splice(idx, 1);
+      reRenderKey(key);
+    }, { signal });
   });
 }
 
@@ -1500,7 +1929,9 @@ function openGenericModal(html, onSave, onShow) {
   };
 }
 function closeGenericModal() {
+  if (dmAbort) { dmAbort.abort(); dmAbort = null; }
   genericOverlay.classList.add('hide');
+  genericContent.classList.remove('modal-wide');
 }
 
 // ---------- Toast ----------
