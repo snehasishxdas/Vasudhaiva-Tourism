@@ -98,12 +98,21 @@ CREATE TABLE IF NOT EXISTS public.admin_login_attempts (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Team members displayed on About Us and managed from Admin Panel
+-- Team members displayed on /team page and managed from Admin Panel
 CREATE TABLE IF NOT EXISTS team_members (
     id SERIAL PRIMARY KEY,
     name VARCHAR(120) NOT NULL,
     position VARCHAR(160) NOT NULL,
     photo_url TEXT NOT NULL,
+    tagline VARCHAR(200) DEFAULT '',
+    bio TEXT DEFAULT '',
+    experience VARCHAR(120) DEFAULT '',
+    specialities TEXT DEFAULT '',
+    languages VARCHAR(160) DEFAULT '',
+    quote TEXT DEFAULT '',
+    phone VARCHAR(60) DEFAULT '+91 8584071770',
+    whatsapp_url TEXT DEFAULT 'https://api.whatsapp.com/send/?phone=919432110710&text=Hello%2C+I%27d+like+to+talk+to+a+guide.&type=phone_number&app_absent=0',
+    email VARCHAR(160) DEFAULT 'info@vasudhaivatourism.com',
     is_visible BOOLEAN NOT NULL DEFAULT TRUE,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -111,3 +120,33 @@ CREATE TABLE IF NOT EXISTS team_members (
 );
 
 CREATE INDEX IF NOT EXISTS idx_team_members_order ON team_members(sort_order, id);
+
+-- Full destination packages displayed on /destinations and /destination/:slug
+CREATE TABLE IF NOT EXISTS destinations (
+    id SERIAL PRIMARY KEY,
+    slug VARCHAR(120) UNIQUE NOT NULL,
+    code VARCHAR(40) NOT NULL DEFAULT '',
+    name VARCHAR(180) NOT NULL,
+    region VARCHAR(100) NOT NULL DEFAULT 'India',
+    duration VARCHAR(80) NOT NULL DEFAULT '',
+    nights_summary VARCHAR(220) NOT NULL DEFAULT '',
+    trip_type VARCHAR(80) NOT NULL DEFAULT 'Responsible Journey',
+    price_display VARCHAR(80) NOT NULL DEFAULT 'On Request',
+    price_note VARCHAR(160) NOT NULL DEFAULT 'Varies by travel date & season',
+    short_description TEXT NOT NULL DEFAULT '',
+    hero_image TEXT NOT NULL DEFAULT '',
+    gallery_images JSONB NOT NULL DEFAULT '[]'::jsonb,
+    highlights JSONB NOT NULL DEFAULT '[]'::jsonb,
+    glance_rows JSONB NOT NULL DEFAULT '[]'::jsonb,
+    inclusions JSONB NOT NULL DEFAULT '[]'::jsonb,
+    exclusions JSONB NOT NULL DEFAULT '[]'::jsonb,
+    itinerary JSONB NOT NULL DEFAULT '[]'::jsonb,
+    is_featured_home BOOLEAN NOT NULL DEFAULT FALSE,
+    is_visible BOOLEAN NOT NULL DEFAULT TRUE,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_destinations_order ON destinations(sort_order, id);
+CREATE INDEX IF NOT EXISTS idx_destinations_slug ON destinations(slug);

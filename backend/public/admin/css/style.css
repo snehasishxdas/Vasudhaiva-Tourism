@@ -369,6 +369,97 @@ td code { color: #b6c1ce !important; }
 #reviewsTable td small { margin-top: 4px; color: #8d9aac; font-size: 10px; }
 #reviewsTable .review-visibility { max-width: 145px; padding: 8px; }
 
+/* ---------- Contact Status Badges & Reply Modal ---------- */
+.smtp-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; background: rgba(84,214,160,.12); color: #71e2b2; border: 1px solid rgba(84,214,160,.3); }
+.c-status-badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 5px; }
+.c-status-unread { background: rgba(255,112,112,.16); color: #ff8585; border: 1px solid rgba(255,112,112,.35); }
+.c-status-seen { background: rgba(250,204,21,.14); color: #facc15; border: 1px solid rgba(250,204,21,.35); }
+.c-status-solved { background: rgba(84,214,160,.14); color: #71e2b2; border: 1px solid rgba(84,214,160,.35); }
+.btn-icon.reply { background: rgba(56,189,248,.14); color: #38bdf8; }
+.btn-icon.reply:hover { background: rgba(56,189,248,.24); }
+.contact-detail-box { padding: 14px 16px; border: 1px solid var(--border); border-radius: 11px; background: #080c12; margin-bottom: 14px; font-size: 13px; line-height: 1.65; color: #dbe3ec; white-space: pre-wrap; }
+.contact-detail-meta { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; font-size: 12px; color: #9da9b8; }
+.contact-detail-meta strong { color: #f4f6fa; }
+.reply-history-box { padding: 12px 15px; border-left: 3px solid #54d6a0; border-radius: 0 10px 10px 0; background: rgba(84,214,160,.08); margin-bottom: 16px; font-size: 12.5px; color: #cbd5e1; white-space: pre-wrap; }
+.checkbox-inline { display: flex !important; align-items: center; gap: 8px; cursor: pointer; text-transform: none !important; letter-spacing: 0 !important; font-size: 12.5px !important; }
+.checkbox-inline input { width: auto !important; }
+
+/* ---------- Admin Panel Light Theme ---------- */
+html[data-theme="light"] {
+  color-scheme: light;
+  --primary: #d95a00;
+  --primary-light: #e86600;
+  --dark: #0f172a;
+  --gray: #475569;
+  --light: #f4f6fa;
+  --card: #ffffff;
+  --border: rgba(15, 23, 42, .12);
+  --danger: #dc2626;
+  --success: #059669;
+  --shadow: 0 12px 32px rgba(15, 23, 42, .08);
+}
+html[data-theme="light"] body.admin-site { background: #f4f6fa; color: #0f172a; }
+html[data-theme="light"] #loginScreen { background: radial-gradient(ellipse at 80% 8%, rgba(217, 90, 0, .14), transparent 40%), #f4f6fa; }
+html[data-theme="light"] .login-card { background: #ffffff; border-color: rgba(15, 23, 42, .12); }
+html[data-theme="light"] .login-card h2,
+html[data-theme="light"] .login-brand .brand-copy strong,
+html[data-theme="light"] .admin-brand .brand-copy strong,
+html[data-theme="light"] .admin-header h1,
+html[data-theme="light"] .card h3,
+html[data-theme="light"] .welcome-card h2,
+html[data-theme="light"] .q-title,
+html[data-theme="light"] .setting-key,
+html[data-theme="light"] .media-name,
+html[data-theme="light"] .team-admin-info strong,
+html[data-theme="light"] .modal-header h3 { color: #0f172a; }
+html[data-theme="light"] .admin-nav { background: #ffffff; border-right-color: rgba(15, 23, 42, .1); color: #0f172a; }
+html[data-theme="light"] .nav-item { color: #475569; }
+html[data-theme="light"] .nav-item:hover,
+html[data-theme="light"] .nav-item.active { background: rgba(217, 90, 0, .1); color: #0f172a; border-left-color: #d95a00; }
+html[data-theme="light"] .card,
+html[data-theme="light"] .stat-card,
+html[data-theme="light"] .setting-row,
+html[data-theme="light"] .media-item,
+html[data-theme="light"] .team-admin-card,
+html[data-theme="light"] .modal { background: #ffffff; border-color: rgba(15, 23, 42, .12); }
+html[data-theme="light"] .welcome-card { background: radial-gradient(ellipse at 90% 5%, rgba(217, 90, 0, .12), transparent 45%), #ffffff; border-color: rgba(217, 90, 0, .28); }
+html[data-theme="light"] .welcome-card p,
+html[data-theme="light"] .card p.muted,
+html[data-theme="light"] .admin-header p,
+html[data-theme="light"] .q-desc,
+html[data-theme="light"] .team-admin-info span { color: #475569; }
+html[data-theme="light"] .q-card { background: #f8fafc; }
+html[data-theme="light"] table { color: #1e293b; }
+html[data-theme="light"] th { color: #475569; }
+html[data-theme="light"] tr:hover td { background: #f8fafc; }
+html[data-theme="light"] td code { color: #334155 !important; }
+html[data-theme="light"] .btn-primary { color: #ffffff; }
+html[data-theme="light"] .btn-outline { color: #0f172a; border-color: rgba(15, 23, 42, .2); }
+html[data-theme="light"] .toolbar select,
+html[data-theme="light"] .status-select,
+html[data-theme="light"] .setting-input,
+html[data-theme="light"] .modal-body input,
+html[data-theme="light"] .modal-body select,
+html[data-theme="light"] .modal-body textarea,
+html[data-theme="light"] .login-card .form-group input,
+html[data-theme="light"] .contact-detail-box,
+html[data-theme="light"] .social-order-item {
+  background: #f8fafc !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, .18) !important;
+  color-scheme: light;
+}
+html[data-theme="light"] .status-select option { background: #ffffff; color: #0f172a; }
+html[data-theme="light"] .contact-detail-meta strong { color: #0f172a; }
+html[data-theme="light"] .reply-history-box { background: rgba(5,150,105,.08); color: #1e293b; }
+html[data-theme="light"] .c-status-unread { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
+html[data-theme="light"] .c-status-seen { background: #fef3c7; color: #b45309; border-color: #fcd34d; }
+html[data-theme="light"] .c-status-solved { background: #dcfce7; color: #047857; border-color: #86efac; }
+html[data-theme="light"] .smtp-pill { background: #dcfce7; color: #047857; border-color: #86efac; }
+html[data-theme="light"] .btn-icon.reorder { background: #eef2f7; color: #0f172a; }
+html[data-theme="light"] .t-badge-true { background: #dcfce7; color: #047857; }
+html[data-theme="light"] .t-badge-false { background: #e2e8f0; color: #475569; }
+
 /* ---------- Team Members Admin Grid ---------- */
 .team-admin-grid { padding: 0 22px 24px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .team-admin-card { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: #111823; }

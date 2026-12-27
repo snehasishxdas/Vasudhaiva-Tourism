@@ -108,6 +108,23 @@ if (adminLoginForm) {
 if (logoutBtn) logoutBtn.addEventListener('click', logout);
 if (sectionPageSelect) sectionPageSelect.addEventListener('change', loadSections);
 
+const adminThemeToggle = document.getElementById('adminThemeToggle');
+function updateAdminThemeBtn() {
+  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  if (adminThemeToggle) {
+    adminThemeToggle.textContent = isLight ? '🌙 Dark Theme' : '☀ Light Theme';
+  }
+}
+if (adminThemeToggle) {
+  updateAdminThemeBtn();
+  adminThemeToggle.addEventListener('click', () => {
+    const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('vt_theme', next); } catch {}
+    updateAdminThemeBtn();
+  });
+}
+
 // ---------- Section navigation ----------
 const navItems = document.querySelectorAll('.nav-item');
 navItems.forEach(item => {
@@ -132,6 +149,7 @@ function showSection(name) {
     case 'settings': loadSettings(); break;
     case 'pages': loadPages(); break;
     case 'sections': loadPageSelect(); break;
+    case 'destinations': loadDestinations(); break;
     case 'team': loadTeam(); break;
     case 'media': loadMedia(); break;
     case 'navbar': loadNavbar(); break;
@@ -140,11 +158,11 @@ function showSection(name) {
   }
 }
 function sectionTitle(n) {
-  const t = { dashboard:'Dashboard', settings:'Site Settings', pages:'Pages', sections:'Sections', team:'Team Members', media:'Media Library', navbar:'Navbar Menu', contacts:'Contact Messages', reviews:'Traveller Reviews' };
+  const t = { dashboard:'Dashboard', settings:'Site Settings', pages:'Pages', sections:'Sections', destinations:'Destinations', team:'Team Members', media:'Media Library', navbar:'Navbar Menu', contacts:'Contact Messages', reviews:'Traveller Reviews' };
   return t[n] || n;
 }
 function sectionSub(n) {
-  const t = { dashboard:'Full control over your Vasudhaiva Tourism Pvt. Ltd. website.', settings:'Edit site-wide values, contact details, social links and the departure season.', pages:'Manage every webpage.', sections:'Content blocks within each page.', team:'Add, edit, reorder, or remove team member profiles displayed on the About Us page.', media:'Browse and edit website images, grouped by the page and section using them.', navbar:'Menu items shown in the website header.', contacts:'All contact form submissions.', reviews:'Moderate traveller reviews before they appear publicly.' };
+  const t = { dashboard:'Full control over your Vasudhaiva Tourism Pvt. Ltd. website.', settings:'Edit site-wide values, contact details, social links and the departure season.', pages:'Manage every webpage.', sections:'Content blocks within each page.', destinations:'Manage rich destination package cards, day-wise plans, inclusions, exclusions & itineraries.', team:'Add, edit, reorder, or remove detailed team profiles displayed on the /team page.', media:'Browse and edit website images, grouped by the page and section using them.', navbar:'Menu items shown in the website header.', contacts:'All contact form submissions.', reviews:'Moderate traveller reviews before they appear publicly.' };
   return t[n] || '';
 }
 
@@ -157,9 +175,15 @@ async function loadStats() {
     document.getElementById('statSections').textContent = s.sections || 0;
     const statTeam = document.getElementById('statTeam');
     if (statTeam) statTeam.textContent = s.team || 0;
+    const statDest = document.getElementById('statDestinations');
+    if (statDest) statDest.textContent = s.destinations || 0;
     document.getElementById('statMedia').textContent = s.media || 0;
     document.getElementById('statContacts').textContent = s.unsolved_contacts || 0;
     document.getElementById('statReviews').textContent = s.pending_reviews || 0;
+    const smtpBadge = document.getElementById('smtpBadge');
+    if (smtpBadge) {
+      smtpBadge.textContent = s.smtp_active ? '● SMTP Active' : '○ SMTP Offline';
+    }
     document.getElementById('stats').hidden = false;
   } catch (e) { toast(e.message, true); }
 }
@@ -866,32 +890,48 @@ async function deleteNavbar(id) {
 }
 
 // ---------- Contacts ----------
+let currentContacts = [];
 async function loadContacts() {
   try {
     const data = await api('/admin/api/contacts');
+    currentContacts = data.contacts || [];
     const wrap = document.getElementById('contactsTable');
-    if (!data.contacts || data.contacts.length === 0) {
+    if (!currentContacts.length) {
       wrap.innerHTML = '<div class="empty-state"><span class="emoji">✉️</span><p>No contact messages yet.</p></div>';
       return;
     }
+    const labelMap = {
+      unread: 'Unread',
+      unsolved: 'Unread',
+      seen: 'Unsolved (Seen)',
+      solved: 'Solved',
+    };
     let html = `<table><thead><tr>
-      <th class="t-px">#</th><th>Name</th><th>Email</th><th>Message</th><th>Status</th><th>Received</th><th class="t-actions">Action</th>
+      <th class="t-px">#</th><th>Name</th><th>Email / Phone</th><th>Message</th><th>Status</th><th>Received</th><th class="t-actions">Actions</th>
     </tr></thead><tbody>`;
-    data.contacts.forEach((c, i) => {
-      const solved = c.status === 'solved';
+    currentContacts.forEach((c, i) => {
+      const normalizedStatus = c.status === 'unsolved' ? 'unread' : (c.status || 'unread');
       html += `<tr>
         <td class="t-px">${i+1}</td>
-        <td>${escapeHtml(c.name)}</td>
-        <td><a href="mailto:${escapeHtml(c.email)}" style="color:var(--primary);font-size:0.88rem;">${escapeHtml(c.email)}</a></td>
-        <td><code style="font-size:0.82rem;color:#475569;max-width:260px;display:block;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(c.message || '')}</code></td>
+        <td><strong>${escapeHtml(c.name)}</strong>${c.replied_at ? `<small style="display:block;color:#54d6a0;font-size:10px;margin-top:3px;">Replied</small>` : ''}</td>
         <td>
-          <select class="status-select" data-id="${c.id}">
-            <option value="unsolved" ${!solved?'selected':''}>Unsolved</option>
-            <option value="solved" ${solved?'selected':''}>Solved</option>
+          <a href="mailto:${escapeHtml(c.email)}" style="color:var(--primary);font-size:0.86rem;">${escapeHtml(c.email)}</a>
+          ${c.phone ? `<small style="display:block;color:#8d9aac;font-size:11px;margin-top:2px;">${escapeHtml(c.phone)}</small>` : ''}
+        </td>
+        <td><code style="font-size:0.8rem;max-width:250px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.message || '')}</code></td>
+        <td>
+          <span class="c-status-badge c-status-${normalizedStatus}">${labelMap[normalizedStatus] || 'Unread'}</span>
+          <select class="status-select" data-id="${c.id}" style="display:block;margin-top:4px;">
+            <option value="unread" ${normalizedStatus === 'unread' ? 'selected' : ''}>Unread</option>
+            <option value="seen" ${normalizedStatus === 'seen' ? 'selected' : ''}>Unsolved (Seen)</option>
+            <option value="solved" ${normalizedStatus === 'solved' ? 'selected' : ''}>Solved</option>
           </select>
         </td>
-        <td style="font-size:0.82rem;color:#64748b;">${new Date(c.created_at).toLocaleString()}</td>
-        <td class="t-actions"><button class="btn-icon del" title="Delete contact message" aria-label="Delete contact message" data-delete-contact="${c.id}">🗑</button></td>
+        <td style="font-size:0.8rem;color:#9da9b8;white-space:nowrap;">${new Date(c.created_at).toLocaleString()}</td>
+        <td class="t-actions">
+          <button class="btn-icon reply" title="View &amp; Reply via Email" aria-label="View and reply" data-reply-contact="${c.id}">↩</button>
+          <button class="btn-icon del" title="Delete contact message" aria-label="Delete contact message" data-delete-contact="${c.id}">🗑</button>
+        </td>
       </tr>`;
     });
     html += '</tbody></table>';
@@ -901,16 +941,84 @@ async function loadContacts() {
         updateContactStatus(sel.getAttribute('data-id'), sel.value);
       });
     });
+    wrap.querySelectorAll('[data-reply-contact]').forEach(button => {
+      button.addEventListener('click', () => openContactReplyModal(Number(button.dataset.replyContact)));
+    });
     wrap.querySelectorAll('[data-delete-contact]').forEach(button => {
       button.addEventListener('click', () => deleteContact(button.dataset.deleteContact));
     });
   } catch (e) { toast(e.message, true); }
 }
 
+async function openContactReplyModal(id) {
+  const c = currentContacts.find(item => item.id === id);
+  if (!c) return;
+  // Automatically mark unread enquiries as seen ("Unsolved (Seen)") when opened
+  if (c.status === 'unread' || c.status === 'unsolved' || !c.status) {
+    try {
+      await api(`/admin/api/contacts/${c.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'seen' }) });
+      c.status = 'seen';
+      loadContacts();
+      loadStats();
+    } catch {}
+  }
+  const defaultSubject = c.reply_subject || `Re: Your Travel Enquiry — Vasudhaiva Tourism Pvt. Ltd.`;
+  const html = `
+    <div class="modal-header">
+      <h3>Enquiry from ${escapeHtml(c.name)}</h3>
+      <button type="button" id="genericClose" class="modal-close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="contact-detail-meta">
+        <span><strong>Email:</strong> ${escapeHtml(c.email)}</span>
+        ${c.phone ? `<span><strong>Phone:</strong> ${escapeHtml(c.phone)}</span>` : ''}
+        <span><strong>Received:</strong> ${new Date(c.created_at).toLocaleString()}</span>
+      </div>
+      <div class="contact-detail-box">${escapeHtml(c.message || '')}</div>
+      ${c.reply_message ? `<div class="reply-history-box"><strong>Previous Reply (${c.replied_at ? new Date(c.replied_at).toLocaleString() : ''}):</strong>\n${escapeHtml(c.reply_message)}</div>` : ''}
+      <div class="form-group">
+        <label for="replySubject">Email Subject</label>
+        <input type="text" id="replySubject" maxlength="200" value="${escapeHtml(defaultSubject)}" required>
+      </div>
+      <div class="form-group">
+        <label for="replyBody">Reply Message (sent from tourismvasudhaiva@gmail.com)</label>
+        <textarea id="replyBody" rows="6" maxlength="10000" placeholder="Write your personalized reply to ${escapeHtml(c.name)}..." required></textarea>
+      </div>
+      <div class="form-group">
+        <label class="checkbox-inline"><input type="checkbox" id="replyMarkSolved" checked> Mark this enquiry as <strong>Solved</strong> after sending</label>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-outline" onclick="closeGenericModal()">Close</button>
+      <button type="button" class="btn btn-primary" id="save-btn">Send Email Reply ↗</button>
+    </div>
+  `;
+  openGenericModal(html, async () => {
+    const subject = document.getElementById('replySubject').value.trim();
+    const message = document.getElementById('replyBody').value.trim();
+    const markSolved = document.getElementById('replyMarkSolved').checked;
+    if (!subject || !message) {
+      toast('Enter both subject and reply message.', true);
+      return false;
+    }
+    const saveBtn = document.getElementById('save-btn');
+    if (saveBtn) saveBtn.textContent = 'Sending...';
+    await api(`/admin/api/contacts/${c.id}/reply`, {
+      method: 'POST',
+      body: JSON.stringify({ subject, message, mark_solved: markSolved }),
+    });
+    await loadContacts();
+    await loadStats();
+    toast(`Reply emailed to ${c.email}`);
+  });
+}
+
 async function updateContactStatus(id, status) {
   try {
     await api(`/admin/api/contacts/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
-    toast('Status updated & live');
+    await loadContacts();
+    await loadStats();
+    toast('Status updated & notified');
   } catch (e) {
     toast(e.message, true);
     await loadContacts();
@@ -922,14 +1030,185 @@ async function deleteContact(id) {
   try {
     await api(`/admin/api/contacts/${id}`, { method: 'DELETE' });
     await loadContacts();
+    await loadStats();
     toast('Contact message deleted');
   } catch (error) {
     toast(error.message, true);
   }
 }
 
+// ---------- Destinations (rich package manager) ----------
+let currentDestinations = [];
+async function loadDestinations() {
+  try {
+    const data = await api('/admin/api/destinations');
+    currentDestinations = data.destinations || [];
+    const grid = document.getElementById('destinationsGrid');
+    if (!grid) return;
+    if (!currentDestinations.length) {
+      grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;"><span class="emoji">🏔️</span><p>No destination packages yet.</p></div>';
+      return;
+    }
+    grid.innerHTML = currentDestinations.map((d, index) => `
+      <article class="team-admin-card">
+        <div class="team-admin-photo" style="aspect-ratio:16/10;">
+          <img src="${escapeHtml(d.hero_image || '')}" alt="${escapeHtml(d.name)}">
+        </div>
+        <div class="team-admin-info">
+          <strong>${escapeHtml(d.name)}</strong>
+          <span>${escapeHtml(d.region)} · ${escapeHtml(d.duration || 'Custom')}</span>
+          <span style="font-family:monospace;font-size:11px;">${escapeHtml(d.code || '')} · ${escapeHtml(d.price_display || 'On Request')}</span>
+          <div class="team-admin-meta">
+            <span class="t-badge t-badge-${d.is_visible ? 'true' : 'false'}">${d.is_visible ? 'Live' : 'Hidden'}</span>
+            ${d.is_featured_home ? '<span class="t-badge t-badge-true">Home</span>' : ''}
+            <a href="/destination/${encodeURIComponent(d.slug)}" target="_blank" style="font-size:11px;color:var(--primary);font-weight:700;">Preview ↗</a>
+          </div>
+        </div>
+        <footer class="team-admin-footer">
+          <div class="team-admin-actions">
+            <button type="button" class="btn-icon reorder" title="Move up" ${index === 0 ? 'disabled' : ''} onclick="moveDestination(${d.id}, 'up')">↑</button>
+            <button type="button" class="btn-icon reorder" title="Move down" ${index === currentDestinations.length - 1 ? 'disabled' : ''} onclick="moveDestination(${d.id}, 'down')">↓</button>
+          </div>
+          <div class="team-admin-actions">
+            <button type="button" class="btn-icon edit" title="Edit package" onclick="openDestinationModal(${d.id})">✎</button>
+            <button type="button" class="btn-icon del" title="Delete package" onclick="deleteDestination(${d.id})">🗑</button>
+          </div>
+        </footer>
+      </article>
+    `).join('');
+  } catch (e) { toast(e.message, true); }
+}
+
+function openDestinationModal(destId = null) {
+  const d = destId ? currentDestinations.find(item => item.id === destId) : null;
+  const isEdit = Boolean(d);
+  const highlightsText = (Array.isArray(d?.highlights) ? d.highlights : ['Comfortable stays', 'Private transfers', 'Guided sightseeing', 'Responsible pacing']).join('\n');
+  const inclusionsText = (Array.isArray(d?.inclusions) ? d.inclusions : ['Daily breakfast and welcome drink on arrival', 'Comfortable stays as per plan', 'Private transfers and sightseeing', 'Continuous on-ground assistance']).join('\n');
+  const exclusionsText = (Array.isArray(d?.exclusions) ? d.exclusions : ['Airfare / train tickets', 'Unspecified lunches and dinners', 'Personal expenses and camera fees', 'Applicable GST']).join('\n');
+  const glanceJson = JSON.stringify(Array.isArray(d?.glance_rows) && d.glance_rows.length ? d.glance_rows : [
+    { day: 'Day 1', plan: 'Arrival Pickup + Local Orientation + Evening Leisure', stay: 'Main Hub' },
+    { day: 'Day 2', plan: 'Signature Sightseeing & Village Walk', stay: 'Main Hub' },
+    { day: 'Day 3', plan: 'Departure Drop', stay: '—' },
+  ], null, 2);
+  const itineraryJson = JSON.stringify(Array.isArray(d?.itinerary) && d.itinerary.length ? d.itinerary : [
+    { day: 'DAY 01', title: 'Arrival & Local Welcome', description: 'Meet our local host on arrival, settle in, and explore at an unhurried pace.', stay: 'Main Hub', meals: 'Welcome drink' },
+  ], null, 2);
+  const galleryJson = JSON.stringify(Array.isArray(d?.gallery_images) ? d.gallery_images : [], null, 2);
+
+  const html = `
+    <div class="modal-header">
+      <h3>${isEdit ? `Edit Destination: ${escapeHtml(d.name)}` : 'Add Destination Package'}</h3>
+      <button type="button" id="genericClose" class="modal-close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group"><label>Destination Name *</label><input id="dmName" value="${escapeHtml(d?.name || '')}" placeholder="e.g. Kashmir Valley Serenity"></div>
+      <div class="form-group"><label>URL Slug *</label><input id="dmSlug" value="${escapeHtml(d?.slug || '')}" placeholder="e.g. kashmir"></div>
+      <div class="form-group"><label>Package Code</label><input id="dmCode" value="${escapeHtml(d?.code || 'VT-IND-01')}"></div>
+      <div class="form-group"><label>Region</label><input id="dmRegion" value="${escapeHtml(d?.region || 'North Himalaya')}" placeholder="North Himalaya / Trans-Himalaya / East & North-East / Islands"></div>
+      <div class="form-group"><label>Duration</label><input id="dmDuration" value="${escapeHtml(d?.duration || '4 Nights 5 Days')}"></div>
+      <div class="form-group"><label>Night Stays Pill</label><input id="dmNights" value="${escapeHtml(d?.nights_summary || '')}" placeholder="e.g. 2N Port Blair · 2N Havelock"></div>
+      <div class="form-group"><label>Trip Type Badge</label><input id="dmType" value="${escapeHtml(d?.trip_type || 'Responsible Journey')}"></div>
+      <div class="form-group"><label>Starting Price Display</label><input id="dmPrice" value="${escapeHtml(d?.price_display || 'On Request')}" placeholder="e.g. ₹14,500 or On Request"></div>
+      <div class="form-group"><label>Price Note</label><input id="dmPriceNote" value="${escapeHtml(d?.price_note || 'Varies by travel date & season')}"></div>
+      <div class="form-group"><label>Short Overview Description</label><textarea id="dmDesc" rows="3">${escapeHtml(d?.short_description || '')}</textarea></div>
+      <div class="form-group">
+        <label>Hero Image Upload (JPG/JPEG/PNG) or URL</label>
+        <input type="file" id="dmHeroFile" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
+        <input id="dmHeroUrl" style="margin-top:6px;" value="${escapeHtml(d?.hero_image || '')}" placeholder="https://...">
+      </div>
+      <div class="form-group"><label>Highlights (one per line)</label><textarea id="dmHighlights" rows="3">${escapeHtml(highlightsText)}</textarea></div>
+      <div class="form-group"><label>Package Includes (one per line)</label><textarea id="dmInclusions" rows="4">${escapeHtml(inclusionsText)}</textarea></div>
+      <div class="form-group"><label>Package Excludes (one per line)</label><textarea id="dmExclusions" rows="4">${escapeHtml(exclusionsText)}</textarea></div>
+      <div class="form-group"><label>Trip at a Glance Table (JSON array)</label><textarea id="dmGlance" rows="5" style="font-family:monospace;font-size:12px;">${escapeHtml(glanceJson)}</textarea></div>
+      <div class="form-group"><label>Detailed Itinerary Accordion (JSON array)</label><textarea id="dmItinerary" rows="6" style="font-family:monospace;font-size:12px;">${escapeHtml(itineraryJson)}</textarea></div>
+      <div class="form-group"><label>Carousel Gallery Images (JSON array of {caption, image})</label><textarea id="dmGallery" rows="4" style="font-family:monospace;font-size:12px;">${escapeHtml(galleryJson)}</textarea></div>
+      <div class="form-group"><label class="checkbox-inline"><input type="checkbox" id="dmFeatured" ${d?.is_featured_home ? 'checked' : ''}> Feature on Home page</label></div>
+      <div class="form-group"><label>Visibility</label><select id="dmVisible"><option value="true" ${!d || d.is_visible ? 'selected' : ''}>Live</option><option value="false" ${d && !d.is_visible ? 'selected' : ''}>Hidden</option></select></div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-outline" onclick="closeGenericModal()">Cancel</button>
+      <button type="button" class="btn btn-primary" id="save-btn">${isEdit ? 'Save Destination' : 'Add Destination'}</button>
+    </div>
+  `;
+  openGenericModal(html, async () => {
+    const name = document.getElementById('dmName').value.trim();
+    if (!name) { toast('Enter a destination name.', true); return false; }
+    const lines = id => document.getElementById(id).value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    let glance, itinerary, gallery;
+    try {
+      glance = JSON.parse(document.getElementById('dmGlance').value || '[]');
+      itinerary = JSON.parse(document.getElementById('dmItinerary').value || '[]');
+      gallery = JSON.parse(document.getElementById('dmGallery').value || '[]');
+    } catch {
+      toast('Invalid JSON in Trip at a Glance, Itinerary, or Gallery field.', true);
+      return false;
+    }
+    const fd = new FormData();
+    fd.append('name', name);
+    fd.append('slug', document.getElementById('dmSlug').value.trim() || name);
+    fd.append('code', document.getElementById('dmCode').value.trim());
+    fd.append('region', document.getElementById('dmRegion').value.trim());
+    fd.append('duration', document.getElementById('dmDuration').value.trim());
+    fd.append('nights_summary', document.getElementById('dmNights').value.trim());
+    fd.append('trip_type', document.getElementById('dmType').value.trim());
+    fd.append('price_display', document.getElementById('dmPrice').value.trim());
+    fd.append('price_note', document.getElementById('dmPriceNote').value.trim());
+    fd.append('short_description', document.getElementById('dmDesc').value.trim());
+    fd.append('hero_image', document.getElementById('dmHeroUrl').value.trim());
+    fd.append('highlights', JSON.stringify(lines('dmHighlights')));
+    fd.append('inclusions', JSON.stringify(lines('dmInclusions')));
+    fd.append('exclusions', JSON.stringify(lines('dmExclusions')));
+    fd.append('glance_rows', JSON.stringify(glance));
+    fd.append('itinerary', JSON.stringify(itinerary));
+    fd.append('gallery_images', JSON.stringify(gallery));
+    fd.append('is_featured_home', String(document.getElementById('dmFeatured').checked));
+    fd.append('is_visible', document.getElementById('dmVisible').value);
+    const file = document.getElementById('dmHeroFile').files[0];
+    if (file) fd.append('hero_file', file);
+    if (isEdit) {
+      await api(`/admin/api/destinations/${d.id}`, { method: 'PUT', body: fd });
+      toast('Destination updated and live');
+    } else {
+      await api('/admin/api/destinations', { method: 'POST', body: fd });
+      toast('Destination added and live');
+    }
+    await loadDestinations();
+    await loadStats();
+  });
+}
+
+async function moveDestination(id, direction) {
+  try {
+    await api(`/admin/api/destinations/${id}/move`, { method: 'POST', body: JSON.stringify({ direction }) });
+    await loadDestinations();
+    toast('Destination order updated');
+  } catch (e) { toast(e.message, true); }
+}
+
+async function deleteDestination(id) {
+  if (!confirm('Delete this destination package permanently?')) return;
+  try {
+    await api(`/admin/api/destinations/${id}`, { method: 'DELETE' });
+    await loadDestinations();
+    await loadStats();
+    toast('Destination deleted');
+  } catch (e) { toast(e.message, true); }
+}
+
 // ---------- Team Members ----------
 let currentTeamMembers = [];
+const TEAM_DEFAULT_TEMPLATE = {
+  tagline: 'Dedicated expedition specialist & custodian of responsible travel',
+  bio: 'Passionate about guiding travellers beyond the obvious postcards toward quiet valleys, living village heritage, and undisturbed nature across India. Always ready to listen, plan thoughtfully, and travel as one family.',
+  experience: '5+ years crafting soulful journeys',
+  specialities: 'Kashmir, Ladakh, Himachal Pradesh, Sikkim',
+  languages: 'English, Hindi, Bengali',
+  quote: 'The destination is only a moment — the road is everything.',
+  phone: '+91 8584071770',
+  whatsapp_url: 'https://api.whatsapp.com/send/?phone=919432110710&text=Hello%2C+I%27d+like+to+talk+to+a+guide.&type=phone_number&app_absent=0',
+  email: 'info@vasudhaivatourism.com',
+};
+
 async function loadTeam() {
   try {
     const data = await api('/admin/api/team');
@@ -948,6 +1227,7 @@ async function loadTeam() {
         <div class="team-admin-info">
           <strong>${escapeHtml(member.name)}</strong>
           <span>${escapeHtml(member.position)}</span>
+          ${member.experience ? `<small class="muted">${escapeHtml(member.experience)}</small>` : ''}
           <div class="team-admin-meta">
             <span class="t-badge t-badge-${member.is_visible ? 'true' : 'false'}">${member.is_visible ? 'Visible' : 'Hidden'}</span>
             <small class="muted">#${index + 1}</small>
@@ -955,8 +1235,8 @@ async function loadTeam() {
         </div>
         <footer class="team-admin-footer">
           <div class="team-admin-actions">
-            <button type="button" class="btn-icon reorder" title="Move left / up" ${index === 0 ? 'disabled' : ''} onclick="moveTeamMember(${member.id}, 'up')">↑</button>
-            <button type="button" class="btn-icon reorder" title="Move right / down" ${index === currentTeamMembers.length - 1 ? 'disabled' : ''} onclick="moveTeamMember(${member.id}, 'down')">↓</button>
+            <button type="button" class="btn-icon reorder" title="Move up" ${index === 0 ? 'disabled' : ''} onclick="moveTeamMember(${member.id}, 'up')">↑</button>
+            <button type="button" class="btn-icon reorder" title="Move down" ${index === currentTeamMembers.length - 1 ? 'disabled' : ''} onclick="moveTeamMember(${member.id}, 'down')">↓</button>
           </div>
           <div class="team-admin-actions">
             <button type="button" class="btn-icon edit" title="Edit member" onclick="openTeamModal(${member.id})">✎</button>
@@ -973,22 +1253,59 @@ async function loadTeam() {
 function openTeamModal(memberId = null) {
   const member = memberId ? currentTeamMembers.find(item => item.id === memberId) : null;
   const isEdit = Boolean(member);
+  const v = member || TEAM_DEFAULT_TEMPLATE;
   const previewHtml = member?.photo_url
     ? `<img src="${escapeHtml(member.photo_url)}" alt="${escapeHtml(member.name)}">`
     : 'No photo selected';
   const html = `
     <div class="modal-header">
-      <h3>${isEdit ? 'Edit Team Member' : 'Add Team Member'}</h3>
+      <h3>${isEdit ? 'Edit Team Member' : 'Add Team Member (Pre-filled Template)'}</h3>
       <button type="button" id="genericClose" class="modal-close">&times;</button>
     </div>
     <div class="modal-body">
       <div class="form-group">
-        <label for="tmName">Full Name</label>
+        <label for="tmName">Full Name *</label>
         <input type="text" id="tmName" maxlength="120" value="${escapeHtml(member?.name || '')}" placeholder="e.g. Arjun Chatterjee" required>
       </div>
       <div class="form-group">
-        <label for="tmPosition">Position / Role</label>
-        <input type="text" id="tmPosition" maxlength="160" value="${escapeHtml(member?.position || '')}" placeholder="e.g. Founder & Chief Expedition Lead" required>
+        <label for="tmPosition">Position / Role *</label>
+        <input type="text" id="tmPosition" maxlength="160" value="${escapeHtml(member?.position || '')}" placeholder="e.g. Expedition Guide & Route Specialist" required>
+      </div>
+      <div class="form-group">
+        <label for="tmTagline">Short Tagline / Subtitle</label>
+        <input type="text" id="tmTagline" maxlength="200" value="${escapeHtml(v.tagline || '')}">
+      </div>
+      <div class="form-group">
+        <label for="tmBio">Detailed Bio / About</label>
+        <textarea id="tmBio" rows="4" maxlength="4000">${escapeHtml(v.bio || '')}</textarea>
+      </div>
+      <div class="form-group">
+        <label for="tmExperience">Experience Badge</label>
+        <input type="text" id="tmExperience" maxlength="120" value="${escapeHtml(v.experience || '')}">
+      </div>
+      <div class="form-group">
+        <label for="tmSpecialities">Specialities / Regions (comma-separated)</label>
+        <input type="text" id="tmSpecialities" maxlength="500" value="${escapeHtml(v.specialities || '')}">
+      </div>
+      <div class="form-group">
+        <label for="tmLanguages">Languages Spoken</label>
+        <input type="text" id="tmLanguages" maxlength="160" value="${escapeHtml(v.languages || '')}">
+      </div>
+      <div class="form-group">
+        <label for="tmQuote">Personal Travel Quote</label>
+        <input type="text" id="tmQuote" maxlength="400" value="${escapeHtml(v.quote || '')}">
+      </div>
+      <div class="form-group">
+        <label for="tmPhone">Direct Call Number</label>
+        <input type="text" id="tmPhone" maxlength="60" value="${escapeHtml(v.phone || TEAM_DEFAULT_TEMPLATE.phone)}">
+      </div>
+      <div class="form-group">
+        <label for="tmWhatsapp">Direct WhatsApp Link</label>
+        <input type="url" id="tmWhatsapp" maxlength="500" value="${escapeHtml(v.whatsapp_url || TEAM_DEFAULT_TEMPLATE.whatsapp_url)}">
+      </div>
+      <div class="form-group">
+        <label for="tmEmail">Email Address</label>
+        <input type="email" id="tmEmail" maxlength="160" value="${escapeHtml(v.email || TEAM_DEFAULT_TEMPLATE.email)}">
       </div>
       <div class="form-group">
         <label for="tmPhoto">Photo (JPG, JPEG, PNG — max 4 MB)</label>
@@ -997,7 +1314,7 @@ function openTeamModal(memberId = null) {
         <p class="modal-hint">${isEdit ? 'Leave empty to keep the current photo, or choose a new file to replace it.' : 'Upload a portrait photo in JPG, JPEG, or PNG format.'}</p>
       </div>
       <div class="form-group">
-        <label for="tmVisible">Display on About Us page</label>
+        <label for="tmVisible">Display on /team page</label>
         <select id="tmVisible">
           <option value="true" ${!member || member.is_visible ? 'selected' : ''}>Visible</option>
           <option value="false" ${member && !member.is_visible ? 'selected' : ''}>Hidden</option>
@@ -1027,6 +1344,15 @@ function openTeamModal(memberId = null) {
       const formData = new FormData();
       formData.append('name', name);
       formData.append('position', position);
+      formData.append('tagline', document.getElementById('tmTagline').value.trim());
+      formData.append('bio', document.getElementById('tmBio').value.trim());
+      formData.append('experience', document.getElementById('tmExperience').value.trim());
+      formData.append('specialities', document.getElementById('tmSpecialities').value.trim());
+      formData.append('languages', document.getElementById('tmLanguages').value.trim());
+      formData.append('quote', document.getElementById('tmQuote').value.trim());
+      formData.append('phone', document.getElementById('tmPhone').value.trim());
+      formData.append('whatsapp_url', document.getElementById('tmWhatsapp').value.trim());
+      formData.append('email', document.getElementById('tmEmail').value.trim());
       formData.append('is_visible', String(isVisible));
       if (file) formData.append('photo', file);
       if (isEdit) {

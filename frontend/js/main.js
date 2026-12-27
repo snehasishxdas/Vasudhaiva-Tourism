@@ -12,6 +12,11 @@ let activeReview = 0;
 let siteReviews = [];
 let reviewSummary = { average: 0, count: 0 };
 let teamMembers = [];
+let allDestinations = [];
+let currentDestination = null;
+const DEFAULT_CALL_NUMBER = '+91 8584071770';
+const DEFAULT_CALL_HREF = 'tel:+918584071770';
+const DEFAULT_WHATSAPP_URL = 'https://api.whatsapp.com/send/?phone=919432110710&text=Hello%2C+I%27d+like+to+talk+to+a+guide.&type=phone_number&app_absent=0';
 
 function isSafeUrl(value) {
   if (typeof value !== 'string') return false;
@@ -86,32 +91,51 @@ function renderParagraphs(content) {
 }
 
 async function init() {
-  const slug = location.pathname.replace(/\/+$/, '').split('/').filter(Boolean).pop() || 'home';
+  const parts = location.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
+  const isDestinationDetail = (parts[0] === 'destination' || parts[0] === 'destinations') && parts.length >= 2;
+  const slug = isDestinationDetail ? 'destinations' : (parts[0] || 'home');
+  const detailSlug = isDestinationDetail ? decodeURIComponent(parts[1]) : '';
   try {
-    const [settingsResponse, navbarResponse, pageResponse, reviewsResponse, teamResponse] = await Promise.all([
-      getJson(`${API}/api/settings`),
-      getJson(`${API}/api/navbar`),
-      getJson(`${API}/api/pages/${encodeURIComponent(slug)}`),
-      getJson(`${API}/api/reviews`),
-      getJson(`${API}/api/team`).catch(() => ({ members: [] })),
-    ]);
-    settings = settingsResponse.settings || {};
-    navbarItems = navbarResponse.items || [];
-    currentPage = pageResponse.success ? pageResponse.page : null;
-    siteReviews = reviewsResponse.reviews || [];
-    reviewSummary = reviewsResponse.summary || reviewSummary;
-    teamMembers = teamResponse.members || [];
+    const boot = await getJson(`${API}/api/bootstrap/${encodeURIComponent(slug)}`);
+    settings = boot.settings || {};
+    navbarItems = boot.items || [];
+    currentPage = boot.page || null;
+    siteReviews = boot.reviews || [];
+    reviewSummary = boot.summary || reviewSummary;
+    teamMembers = boot.members || [];
+    allDestinations = boot.destinations || [];
+    currentDestination = detailSlug
+      ? allDestinations.find(d => d.slug === detailSlug) || null
+      : null;
+    if (detailSlug && !currentDestination) {
+      try {
+        const res = await getJson(`${API}/api/destinations/${encodeURIComponent(detailSlug)}`);
+        if (res.success && res.destination) currentDestination = res.destination;
+      } catch {}
+    }
     renderChrome();
-    if (!currentPage) {
+    if (detailSlug) {
+      if (!currentDestination) {
+        renderNotFound();
+        return;
+      }
+      renderDestinationDetail(currentDestination);
+      wireDestinationDetailInteractions(currentDestination);
+      wirePageInteractions();
+      loadSiteRevision();
+      window.setInterval(checkSiteRevision, 25000);
+      return;
+    }
+    if (!currentPage && slug !== 'team') {
       renderNotFound();
       return;
     }
-    renderPage(currentPage);
+    renderPage(currentPage || { slug: 'team', title: 'Our Team', sections: [] });
     wireContactForm();
     wireReviewForm();
     wirePageInteractions();
     loadSiteRevision();
-    window.setInterval(checkSiteRevision, 10000);
+    window.setInterval(checkSiteRevision, 25000);
   } catch (error) {
     console.error('Unable to load website content:', error);
     $('#pageContent').innerHTML = `<section class="page-error"><div><h1>Website temporarily unavailable</h1><p>${escapeHtml(error.message)}</p><a class="site-button site-button-orange" href="/">Try again</a></div></section>`;
@@ -252,6 +276,9 @@ function renderPage(page) {
     case 'about':
       markup = renderAbout(sections, hero);
       break;
+    case 'team':
+      markup = renderTeamPage(sections, hero);
+      break;
     case 'contact':
       markup = renderContactPage(sections, hero);
       break;
@@ -313,7 +340,73 @@ function renderPageIntro(section, fallbackTitle, fallbackText) {
   return `<header class="page-intro"><div><p class="section-kicker">${escapeHtml(section?.eyebrow || '01 — Curated portfolio')}</p><h1>${displayTitle(title)}</h1></div><p>${escapeHtml(text)}</p></header>`;
 }
 
+function renderPackageCard(dest) {
+  const highlights = Array.isArray(dest.highlights) ? dest.highlights : [];
+  const glanceCount = Array.isArray(dest.glance_rows) ? dest.glance_rows.length : 0;
+  const href = `/destination/${encodeURIComponent(dest.slug)}`;
+  return `<article class="pkg-card" data-category="${escapeHtml(dest.region || '')}">
+    <a class="pkg-card-media" href="${href}">
+      <img src="${escapeHtml(dest.hero_image || '')}" alt="${escapeHtml(dest.name)}" loading="lazy" decoding="async">
+    </a>
+    <div class="pkg-card-body">
+      <div class="pkg-pill-row">
+        ${dest.duration ? `<span class="pkg-pill pkg-pill-blue">${escapeHtml(dest.duration)}</span>` : ''}
+        ${dest.code ? `<span class="pkg-pill pkg-pill-outline">${escapeHtml(dest.code)}</span>` : ''}
+      </div>
+      <h3 class="pkg-title"><a href="${href}">${escapeHtml(dest.name)}</a></h3>
+      ${dest.nights_summary ? `<span class="pkg-stay-pill">${escapeHtml(dest.nights_summary)}</span>` : ''}
+      <a class="pkg-glance-box" href="${href}#trip-glance">
+        <span class="pkg-box-icon" aria-hidden="true">↗</span>
+        <span class="pkg-box-text">
+          <strong>Trip at a Glance</strong>
+          <small>${glanceCount ? `${glanceCount}-Day Highlights · Places, Sightseeing &amp; Stays` : 'View highlights &amp; day-wise plan'}</small>
+        </span>
+        <span class="pkg-box-link">Explore →</span>
+      </a>
+      ${highlights.length ? `<div class="pkg-highlights-box">
+        <div class="pkg-highlights-head">
+          <span class="pkg-box-icon" aria-hidden="true">✦</span>
+          <span class="pkg-box-text">
+            <strong>Holiday Plan Highlights</strong>
+            <small>${escapeHtml(dest.region || 'Curated essentials')} arranged in one plan</small>
+          </span>
+        </div>
+        <div class="pkg-tags">${highlights.slice(0, 4).map(h => `<span>${escapeHtml(h)}</span>`).join('')}</div>
+      </div>` : ''}
+      <span class="pkg-type-pill">✓ ${escapeHtml(dest.trip_type || 'Responsible Journey')}</span>
+      <div class="pkg-footer">
+        <div class="pkg-price">
+          <small>STARTING FROM</small>
+          <div class="pkg-price-line">
+            <strong>${escapeHtml(dest.price_display || 'On Request')}</strong>
+            <span>Per Person</span>
+          </div>
+          <em>${escapeHtml(dest.price_note || 'Varies by travel date & season')}</em>
+        </div>
+        <a class="pkg-view-btn" href="${href}">View details →</a>
+      </div>
+    </div>
+  </article>`;
+}
+
 function renderGallery(section, options = {}) {
+  if (allDestinations.length) {
+    const list = options.home
+      ? allDestinations.filter(d => d.is_featured_home).slice(0, 6)
+      : allDestinations;
+    const shown = list.length ? list : allDestinations.slice(0, options.home ? 6 : allDestinations.length);
+    const categories = [...new Set(shown.map(item => item.region).filter(Boolean))];
+    const filters = options.filters && categories.length > 1
+      ? `<div class="filter-row" role="group" aria-label="Filter destinations"><button class="filter-chip active" type="button" data-filter="all">All regions</button>${categories.map(category => `<button class="filter-chip" type="button" data-filter="${escapeHtml(category)}">${escapeHtml(category)}</button>`).join('')}</div>`
+      : '';
+    return `<section class="content-section expedition-section" ${options.home ? 'id="home-expeditions"' : ''}>
+      ${options.home
+        ? `<header class="section-head"><div><p class="section-kicker">01 — Where we travel</p><h2>${displayTitle(section.title || 'Where We Travel.')}</h2></div><p>${escapeHtml(section.intro || 'Real corners of India we know deeply — from high Himalayan passes to untouched islands.')}</p></header>`
+        : `${renderPageIntro({ ...section, eyebrow: '01 — Our Destinations', content: options.intro?.content || '' }, 'Where We Travel.', 'From Kashmir, Ladakh, Zanskar, Himachal Pradesh, and Uttarakhand to West Bengal, Sikkim, Assam, Meghalaya, and the Andaman Islands.')}${filters}`}
+      <div class="pkg-grid">${shown.map(renderPackageCard).join('')}</div>
+      ${options.home ? `<div class="pkg-see-all"><a class="site-button site-button-orange" href="/destinations">View all ${allDestinations.length} destinations →</a></div>` : ''}
+    </section>`;
+  }
   const items = parseItems(section.content).filter(item => item.title);
   const categories = [...new Set(items.map(item => item.category).filter(Boolean))];
   const filters = options.filters && categories.length > 1
@@ -321,10 +414,263 @@ function renderGallery(section, options = {}) {
     : '';
   return `<section class="content-section expedition-section" ${options.home ? 'id="home-expeditions"' : ''}>
     ${options.home
-      ? `<header class="section-head"><div><p class="section-kicker">01 — Curated portfolio</p><h2>${displayTitle(section.title || 'Expeditions with a pulse.')}</h2></div><p>${escapeHtml(section.intro || 'A considered collection of journeys shaped by altitude, culture and the people who call these places home.')}</p></header>`
-      : `${renderPageIntro({ ...section, content: options.intro?.content || '' }, 'Expeditions with a pulse.', 'A considered collection of journeys shaped by altitude, culture and the people who call these places home.')}${filters}`}
+      ? `<header class="section-head"><div><p class="section-kicker">01 — Curated destinations</p><h2>${displayTitle(section.title || 'Where We Travel.')}</h2></div><p>${escapeHtml(section.intro || 'Real corners of India we know deeply — from the high Himalayan passes to untouched islands.')}</p></header>`
+      : `${renderPageIntro({ ...section, content: options.intro?.content || '' }, 'Where We Travel.', 'From the snow-clad valleys of Kashmir, Ladakh, Zanskar, Himachal Pradesh, and Uttarakhand to West Bengal, Sikkim, Assam, Meghalaya, and the Andaman Islands.')}${filters}`}
     <div class="expedition-grid">${items.map(item => renderExpeditionCard(item)).join('')}</div>
   </section>`;
+}
+
+function renderDestinationDetail(dest) {
+  const gallery = (Array.isArray(dest.gallery_images) && dest.gallery_images.length)
+    ? dest.gallery_images
+    : [{ caption: dest.name, image: dest.hero_image }];
+  const glance = Array.isArray(dest.glance_rows) ? dest.glance_rows : [];
+  const inclusions = Array.isArray(dest.inclusions) ? dest.inclusions : [];
+  const exclusions = Array.isArray(dest.exclusions) ? dest.exclusions : [];
+  const itinerary = Array.isArray(dest.itinerary) ? dest.itinerary : [];
+  const related = allDestinations.filter(d => d.slug !== dest.slug).slice(0, 5);
+  const waText = encodeURIComponent(`Hello, I'd like to enquire about ${dest.name}${dest.code ? ` (${dest.code})` : ''}.`);
+  const waUrl = `https://api.whatsapp.com/send/?phone=919432110710&text=${waText}&type=phone_number&app_absent=0`;
+
+  const markup = `
+  <div class="pkg-detail-page">
+    <div class="pkg-subnav">
+      <div class="pkg-subnav-inner">
+        <a href="#pkg-overview" class="active">Package overview</a>
+        <a href="#trip-glance">Trip at a glance</a>
+        <a href="#inclusions-section">Inclusions and exclusions</a>
+        <a href="#itinerary-section">Detailed itinerary</a>
+        <a href="#quote-card" class="pkg-subnav-cta">Get exact quote</a>
+      </div>
+    </div>
+
+    <div class="pkg-detail-shell">
+      <div class="pkg-detail-main">
+        <section id="pkg-overview" class="pkg-panel pkg-overview-panel">
+          <div class="pkg-carousel" id="pkgCarousel">
+            <img id="pkgSlideImg" src="${escapeHtml(gallery[0].image || dest.hero_image)}" alt="${escapeHtml(dest.name)}">
+            <div class="pkg-slide-caption" id="pkgSlideCaption">${escapeHtml(gallery[0].caption || dest.name)}</div>
+            ${gallery.length > 1 ? `
+              <button type="button" class="pkg-slide-arrow is-prev" id="pkgPrev" aria-label="Previous image">‹</button>
+              <button type="button" class="pkg-slide-arrow is-next" id="pkgNext" aria-label="Next image">›</button>
+              <div class="pkg-slide-dots" id="pkgDots">${gallery.map((_, i) => `<button type="button" data-slide="${i}" class="${i === 0 ? 'active' : ''}" aria-label="Slide ${i + 1}"></button>`).join('')}</div>
+            ` : ''}
+          </div>
+          <div class="pkg-overview-info">
+            <p class="pkg-overview-kicker">${escapeHtml(dest.region)} ${dest.code ? `· ${escapeHtml(dest.code)}` : ''}</p>
+            <h1><span>Package:</span> ${escapeHtml(dest.name)}</h1>
+            <dl class="pkg-meta-list">
+              ${dest.duration ? `<div><dt>● Duration</dt><dd>${escapeHtml(dest.duration)}</dd></div>` : ''}
+              ${dest.nights_summary ? `<div><dt>● Night Stays</dt><dd>${escapeHtml(dest.nights_summary)}</dd></div>` : ''}
+              <div><dt>● Starting Price</dt><dd><strong class="pkg-price-green">${escapeHtml(dest.price_display || 'On Request')}</strong> <small>${escapeHtml(dest.price_note || 'Indicative · Date/season rates vary')}</small></dd></div>
+            </dl>
+            <p class="pkg-overview-desc">${escapeHtml(dest.short_description || '')}</p>
+            <div class="pkg-overview-actions">
+              <a class="pkg-wa-btn" href="${waUrl}" target="_blank" rel="noopener noreferrer">💬 Enquire on WhatsApp</a>
+              <a class="pkg-call-btn" href="${DEFAULT_CALL_HREF}">📞 Call ${DEFAULT_CALL_NUMBER}</a>
+              <a class="pkg-form-btn" href="#quote-card">Enquire via Form →</a>
+            </div>
+          </div>
+        </section>
+
+        ${glance.length ? `<section id="trip-glance" class="pkg-panel">
+          <div class="pkg-section-heading">
+            <span class="pkg-mini-pill">Trip at a Glance</span>
+            <h2>— Day-Wise Trip Plan —</h2>
+          </div>
+          <div class="pkg-table-wrap">
+            <table class="pkg-glance-table">
+              <thead><tr><th>Day</th><th>Tour / Sightseeing</th><th>Night Stay</th></tr></thead>
+              <tbody>
+                ${glance.map(row => `<tr>
+                  <td class="pkg-day-cell">${escapeHtml(row.day || '')}</td>
+                  <td>${escapeHtml(row.plan || '').replace(/\s*\+\s*/g, ' <span class="pkg-plus">+</span> ')}</td>
+                  <td class="pkg-stay-cell">${escapeHtml(row.stay || '—')}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </section>` : ''}
+
+        ${(inclusions.length || exclusions.length) ? `<section id="inclusions-section" class="pkg-panel">
+          <div class="pkg-section-heading"><h2>— Inclusions and Exclusions —</h2></div>
+          <div class="pkg-inc-box">
+            <h3>The Package Includes</h3>
+            <ul>${inclusions.map(item => `<li><span class="inc-check" aria-hidden="true">✓</span>${escapeHtml(item)}</li>`).join('')}</ul>
+          </div>
+          <div class="pkg-exc-box">
+            <h3>The Package Excludes</h3>
+            <ul>${exclusions.map(item => `<li><span class="exc-cross" aria-hidden="true">✕</span>${escapeHtml(item)}</li>`).join('')}</ul>
+          </div>
+        </section>` : ''}
+
+        ${itinerary.length ? `<section id="itinerary-section" class="pkg-panel">
+          <div class="pkg-section-heading"><h2>— Detailed Itinerary —</h2></div>
+          <div class="pkg-accordion">
+            ${itinerary.map((item, idx) => `
+              <div class="pkg-acc-item ${idx === 0 ? 'is-open' : ''}">
+                <button type="button" class="pkg-acc-head" aria-expanded="${idx === 0 ? 'true' : 'false'}">
+                  <span class="pkg-acc-day">${escapeHtml(item.day || `DAY ${String(idx + 1).padStart(2, '0')}`)}</span>
+                  <span class="pkg-acc-title">${escapeHtml(item.title || '')}</span>
+                  <span class="pkg-acc-toggle">${idx === 0 ? 'Hide ⌃' : 'Show ⌄'}</span>
+                </button>
+                <div class="pkg-acc-body" ${idx === 0 ? '' : 'hidden'}>
+                  <p>${escapeHtml(item.description || '')}</p>
+                  <div class="pkg-acc-meta">
+                    ${item.stay ? `<span><strong>Stay:</strong> ${escapeHtml(item.stay)}</span>` : ''}
+                    ${item.meals ? `<span><strong>Meals:</strong> ${escapeHtml(item.meals)}</span>` : ''}
+                  </div>
+                </div>
+              </div>`).join('')}
+          </div>
+        </section>` : ''}
+      </div>
+
+      <aside class="pkg-quote-aside">
+        <div class="pkg-quote-card" id="quote-card">
+          <h3>Get Your Package Quote</h3>
+          <div class="pkg-quote-summary">
+            <div><span>Package name</span><strong>: ${escapeHtml(dest.name)}</strong></div>
+            ${dest.code ? `<div><span>Package code</span><strong>: ${escapeHtml(dest.code)}</strong></div>` : ''}
+          </div>
+          <form id="pkgQuoteForm" class="pkg-quote-form">
+            <label>Full name *<input name="name" maxlength="100" required placeholder="Your name"></label>
+            <label>WhatsApp / Phone number *<input name="phone" type="tel" maxlength="50" required placeholder="+91 10-digit WhatsApp number"></label>
+            <label>Email ID <span>(Optional)</span><input name="email" type="email" maxlength="254" placeholder="your@email.com"></label>
+            <div class="pkg-date-toggle" role="group" aria-label="Travel timing">
+              <button type="button" class="active" data-mode="date">Travel date</button>
+              <button type="button" data-mode="month">Tentative month</button>
+            </div>
+            <div id="pkgDateInputWrap">
+              <input type="date" name="travelDate">
+            </div>
+            <div class="pkg-counters">
+              <div class="pkg-counter"><small>Adult<span>(12+ yrs)</span></small><div><button type="button" data-dec="adults">−</button><input name="adults" type="number" min="0" value="2" readonly><button type="button" data-inc="adults">+</button></div></div>
+              <div class="pkg-counter"><small>Child<span>(5–12 yrs)</span></small><div><button type="button" data-dec="children">−</button><input name="children" type="number" min="0" value="0" readonly><button type="button" data-inc="children">+</button></div></div>
+              <div class="pkg-counter"><small>Infant<span>(&lt;5 yrs)</span></small><div><button type="button" data-dec="infants">−</button><input name="infants" type="number" min="0" value="0" readonly><button type="button" data-inc="infants">+</button></div></div>
+            </div>
+            <button type="submit" class="pkg-quote-submit">Send Enquiry &amp; Get Best Rate</button>
+            <p class="pkg-quote-status" id="pkgQuoteMsg" role="status" aria-live="polite"></p>
+          </form>
+        </div>
+      </aside>
+    </div>
+
+    ${related.length ? `<section class="pkg-related-section">
+      <div class="pkg-related-inner">
+        <h2>Keep planning your journey across India</h2>
+        <p>Explore other handcrafted destinations curated by Vasudhaiva Tourism Pvt. Ltd.</p>
+        <div class="pkg-related-grid">
+          ${related.map(r => `<a class="pkg-related-card" href="/destination/${encodeURIComponent(r.slug)}">
+            <strong>${escapeHtml(r.name)} →</strong>
+            <span>${escapeHtml(r.duration || r.region)}</span>
+          </a>`).join('')}
+        </div>
+      </div>
+    </section>` : ''}
+  </div>`;
+
+  $('#pageContent').innerHTML = markup;
+  document.title = `${dest.name} — ${settings.site_name || 'Vasudhaiva Tourism Pvt. Ltd.'}`;
+}
+
+function wireDestinationDetailInteractions(dest) {
+  const gallery = (Array.isArray(dest.gallery_images) && dest.gallery_images.length)
+    ? dest.gallery_images
+    : [{ caption: dest.name, image: dest.hero_image }];
+  let slideIdx = 0;
+  function showSlide(next) {
+    slideIdx = (next + gallery.length) % gallery.length;
+    const img = $('#pkgSlideImg');
+    const cap = $('#pkgSlideCaption');
+    if (img) img.src = gallery[slideIdx].image || dest.hero_image;
+    if (cap) cap.textContent = gallery[slideIdx].caption || dest.name;
+    document.querySelectorAll('#pkgDots button').forEach((b, i) => b.classList.toggle('active', i === slideIdx));
+  }
+  $('#pkgPrev')?.addEventListener('click', () => showSlide(slideIdx - 1));
+  $('#pkgNext')?.addEventListener('click', () => showSlide(slideIdx + 1));
+  $('#pkgDots')?.addEventListener('click', e => {
+    const btn = e.target.closest('[data-slide]');
+    if (btn) showSlide(Number(btn.dataset.slide));
+  });
+
+  // Accordion
+  document.querySelectorAll('.pkg-acc-head').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const item = btn.closest('.pkg-acc-item');
+      const body = item.querySelector('.pkg-acc-body');
+      const toggle = btn.querySelector('.pkg-acc-toggle');
+      const open = item.classList.toggle('is-open');
+      btn.setAttribute('aria-expanded', String(open));
+      if (body) body.hidden = !open;
+      if (toggle) toggle.textContent = open ? 'Hide ⌃' : 'Show ⌄';
+    });
+  });
+
+  // Counters
+  document.querySelectorAll('[data-inc],[data-dec]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const field = btn.dataset.inc || btn.dataset.dec;
+      const input = document.querySelector(`#pkgQuoteForm input[name="${field}"]`);
+      if (!input) return;
+      const current = Number(input.value) || 0;
+      input.value = String(btn.dataset.inc ? current + 1 : Math.max(0, current - 1));
+    });
+  });
+
+  // Travel date vs tentative month toggle
+  document.querySelectorAll('.pkg-date-toggle button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.pkg-date-toggle button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const wrap = $('#pkgDateInputWrap');
+      if (!wrap) return;
+      if (btn.dataset.mode === 'month') {
+        wrap.innerHTML = `<select name="travelMonth"><option value="">Select tentative month</option>${['January','February','March','April','May','June','July','August','September','October','November','December'].map(m => `<option value="${m}">${m}</option>`).join('')}</select>`;
+      } else {
+        wrap.innerHTML = `<input type="date" name="travelDate">`;
+      }
+    });
+  });
+
+  // Submit quote directly to POST /api/contact (triggers both admin panel & SMTP emails!)
+  const form = $('#pkgQuoteForm');
+  form?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const btn = form.querySelector('.pkg-quote-submit');
+    const status = $('#pkgQuoteMsg');
+    const values = Object.fromEntries(new FormData(form));
+    const timing = values.travelDate ? `Preferred Date: ${values.travelDate}` : (values.travelMonth ? `Tentative Month: ${values.travelMonth}` : 'Flexible dates');
+    const guests = `Adults: ${values.adults || 0}, Children: ${values.children || 0}, Infants: ${values.infants || 0}`;
+    const email = (values.email || '').trim() || 'enquiry@vasudhaivatourism.com';
+    const message = [
+      `Package Quote Request: ${dest.name}${dest.code ? ` (${dest.code})` : ''}`,
+      timing,
+      guests,
+      `WhatsApp/Phone: ${values.phone}`,
+      values.email ? `Customer Email: ${values.email}` : 'Customer Email: (not provided)',
+    ].join('\n');
+    btn.disabled = true;
+    btn.textContent = 'Sending...';
+    try {
+      const response = await fetch(`${API}/api/contact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: values.name, email, phone: values.phone, message }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || 'Could not send enquiry.');
+      status.textContent = 'Thank you! Our team received your quote request and will contact you shortly.';
+      form.reset();
+      const adults = form.querySelector('input[name="adults"]');
+      if (adults) adults.value = '2';
+    } catch (error) {
+      status.textContent = error.message || 'Unable to send enquiry.';
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Send Enquiry & Get Best Rate';
+    }
+  });
 }
 
 function renderExpeditionCard(item) {
@@ -564,26 +910,63 @@ function renderOurStory(sections) {
   </section>`;
 }
 
-function renderTeamSection() {
-  const cards = teamMembers.map(member => `
-    <article class="team-card">
-      <div class="team-photo">
-        <img src="${escapeHtml(member.photo_url)}" alt="${escapeHtml(member.name)}" loading="lazy">
+function renderTeamMemberRow(member, index) {
+  const specs = String(member.specialities || '').split(',').map(s => s.trim()).filter(Boolean);
+  const callNum = (member.phone || DEFAULT_CALL_NUMBER).trim();
+  const callHref = phoneHref(callNum) || DEFAULT_CALL_HREF;
+  const waHref = isSafeUrl(member.whatsapp_url) ? member.whatsapp_url : DEFAULT_WHATSAPP_URL;
+  return `<article class="team-row-card">
+    <div class="team-row-photo">
+      <img src="${escapeHtml(member.photo_url)}" alt="${escapeHtml(member.name)}" loading="lazy" decoding="async">
+    </div>
+    <div class="team-row-body">
+      <div class="team-row-top">
+        <span class="team-row-index">MEMBER ${String(index + 1).padStart(2, '0')}</span>
+        ${member.experience ? `<span class="team-exp-pill">${escapeHtml(member.experience)}</span>` : ''}
       </div>
-      <div class="team-info">
-        <h3>${escapeHtml(member.name)}</h3>
-        <p>${escapeHtml(member.position)}</p>
+      <h2>${escapeHtml(member.name)}</h2>
+      <p class="team-row-role">${escapeHtml(member.position)}</p>
+      ${member.tagline ? `<p class="team-row-tagline">${escapeHtml(member.tagline)}</p>` : ''}
+      ${member.bio ? `<p class="team-row-bio">${escapeHtml(member.bio)}</p>` : ''}
+      <div class="team-row-details">
+        ${member.languages ? `<div><small>Languages</small><strong>${escapeHtml(member.languages)}</strong></div>` : ''}
+        ${member.email ? `<div><small>Email</small><a href="mailto:${escapeHtml(member.email)}"><strong>${escapeHtml(member.email)}</strong></a></div>` : ''}
       </div>
-    </article>`).join('');
-  return `<section class="content-section team-section" aria-label="Our team">
-    <header class="section-head">
+      ${specs.length ? `<div class="region-tags team-tags">${specs.map(s => `<span>${escapeHtml(s)}</span>`).join('')}</div>` : ''}
+      ${member.quote ? `<blockquote class="editorial-quote team-row-quote">“${escapeHtml(member.quote)}”</blockquote>` : ''}
+      <div class="team-row-actions">
+        <a class="site-button site-button-orange" href="${escapeHtml(callHref)}">📞 Call ${escapeHtml(callNum)}</a>
+        <a class="pkg-wa-btn" href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer">💬 Chat on WhatsApp</a>
+      </div>
+    </div>
+  </article>`;
+}
+
+function renderTeamPage(sections, hero) {
+  const bannerImg = hero?.media_url || 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=2000&q=85';
+  const rows = teamMembers.map((member, index) => renderTeamMemberRow(member, index)).join('');
+  return `<section class="page-banner team-hero-banner" style="--hero-image:${cssUrl(bannerImg)}">
+    <div class="page-banner-copy">
+      <p class="section-kicker">Our People · Vasudhaiva Family</p>
+      <h1>${displayTitle(hero?.title || 'The People Behind Every Journey.')}</h1>
+      <p>${escapeHtml(hero?.content || 'One family on the road — meet the guides, planners, and custodians who shape every journey with warmth and respect for the land.')}</p>
+    </div>
+  </section>
+  <section class="content-section team-list-section">
+    <div class="team-rows-stack">
+      ${rows || '<p class="review-empty">Team profiles are being updated.</p>'}
+    </div>
+    <div class="team-direct-cta">
       <div>
-        <p class="section-kicker">Our People</p>
-        <h2>Meet the Team<em>.</em></h2>
+        <p class="section-kicker">Talk Directly With Our Team</p>
+        <h2>Ready to plan your next journey?</h2>
+        <p>Speak with our guides directly on phone or WhatsApp — real people, honest guidance, no automated booking desks.</p>
       </div>
-      <p>The people guiding every expedition with warmth, integrity, and deep respect for the land.</p>
-    </header>
-    <div class="team-grid">${cards || '<p class="review-empty">Team profiles are being updated.</p>'}</div>
+      <div class="team-direct-actions">
+        <a class="site-button site-button-orange" href="${DEFAULT_CALL_HREF}">📞 Call ${DEFAULT_CALL_NUMBER}</a>
+        <a class="pkg-wa-btn" href="${DEFAULT_WHATSAPP_URL}" target="_blank" rel="noopener noreferrer">💬 WhatsApp a Guide</a>
+      </div>
+    </div>
   </section>`;
 }
 
@@ -644,7 +1027,19 @@ function renderAbout(sections, hero) {
     </div>
   </section>` : ''}
   ${features ? renderFeatureSection(features) : ''}
-  ${renderTeamSection()}`;
+  <section class="content-section about-team-cta">
+    <div class="team-direct-cta">
+      <div>
+        <p class="section-kicker">Our People</p>
+        <h2>Meet the Vasudhaiva Team</h2>
+        <p>Get to know the founders, expedition leads, and custodians who care for every journey — and reach them directly on call or WhatsApp.</p>
+      </div>
+      <div class="team-direct-actions">
+        <a class="site-button site-button-orange" href="/team">Meet Our Team →</a>
+        <a class="pkg-wa-btn" href="${DEFAULT_WHATSAPP_URL}" target="_blank" rel="noopener noreferrer">💬 WhatsApp Us</a>
+      </div>
+    </div>
+  </section>`;
 }
 
 function renderBanner(section, fallbackTitle) {
@@ -841,6 +1236,26 @@ function wireReviewForm() {
   });
 }
 
+function applyTheme(theme) {
+  const next = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem('vt_theme', next); } catch {}
+  const btn = $('#themeToggle');
+  if (btn) {
+    btn.setAttribute('aria-label', next === 'light' ? 'Switch to dark theme' : 'Switch to light theme');
+    btn.setAttribute('title', next === 'light' ? 'Switch to dark theme' : 'Switch to light theme');
+  }
+}
+
+function wireThemeToggle() {
+  const current = document.documentElement.getAttribute('data-theme') || 'light';
+  applyTheme(current);
+  $('#themeToggle')?.addEventListener('click', () => {
+    const active = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+    applyTheme(active === 'light' ? 'dark' : 'light');
+  });
+}
+
 function wirePageInteractions() {
   $('#menuToggle').addEventListener('click', () => {
     const open = $('#navLinks').classList.toggle('is-open');
@@ -856,7 +1271,7 @@ function wirePageInteractions() {
     const category = button.dataset.filter;
     $('.filter-chip.active')?.classList.remove('active');
     button.classList.add('active');
-    document.querySelectorAll('.expedition-card[data-category]').forEach(card => {
+    document.querySelectorAll('.expedition-card[data-category], .pkg-card[data-category]').forEach(card => {
       card.hidden = category !== 'all' && card.dataset.category !== category;
     });
   });
@@ -907,4 +1322,7 @@ window.addEventListener('scroll', () => {
   $('#siteNav')?.classList.toggle('is-scrolled', window.scrollY > 24);
 }, { passive: true });
 
-document.addEventListener('DOMContentLoaded', init);
+document.addEventListener('DOMContentLoaded', () => {
+  wireThemeToggle();
+  init();
+});

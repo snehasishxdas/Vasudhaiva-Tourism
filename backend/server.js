@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import { Pool } from 'pg';
 import dotenv from 'dotenv';
 import multer from 'multer';
@@ -8,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { notifyAdminActivity, notifyNewContact, sendCustomerReplyEmail, isSmtpConfigured } from './mailer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -82,6 +84,7 @@ const adminHash = await bcrypt.hash(process.env.ADMIN_PASSWORD, 12);
 
 // ---------- Middleware ----------
 app.set('trust proxy', 1);
+app.use(compression({ threshold: 512 }));
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -97,6 +100,43 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
+// ---------- Fast in-memory public cache (invalidated immediately on admin mutations) ----------
+const PUBLIC_CACHE_TTL_MS = 60 * 1000;
+const publicCache = new Map();
+const mediaCache = new Map();
+
+function getCached(key) {
+  const entry = publicCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    publicCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+function setCached(key, value) {
+  publicCache.set(key, { value, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS });
+}
+function clearPublicCache() {
+  publicCache.clear();
+}
+function invalidateMediaCache(id) {
+  if (id != null) mediaCache.delete(String(id));
+  else mediaCache.clear();
+}
+
+const staticCacheOptions = {
+  maxAge: '1h',
+  etag: true,
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-cache');
+    } else if (/\.(css|js)$/.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    }
+  },
+};
+
 // Ensure uploads dir exists
 const uploadsDir = process.env.VERCEL
   ? path.join('/tmp', 'vasudhaiva-uploads')
@@ -104,15 +144,15 @@ const uploadsDir = process.env.VERCEL
 if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 
 // Serve uploaded media statically
-app.use('/uploads', express.static(uploadsDir));
+app.use('/uploads', express.static(uploadsDir, { maxAge: '7d', etag: true }));
 
 // Serve frontend (public-facing)
 const frontendDir = path.join(__dirname, '..', 'frontend');
-app.use(express.static(frontendDir));
+app.use(express.static(frontendDir, staticCacheOptions));
 
 // Serve admin panel (backend/public/admin)
 const adminDir = path.join(__dirname, 'public', 'admin');
-app.use('/admin', express.static(adminDir));
+app.use('/admin', express.static(adminDir, staticCacheOptions));
 
 // ---------- Helpers ----------
 async function query(text, params = []) {
@@ -291,6 +331,34 @@ async function initDb() {
       );
       console.log('[DB] Updated Why Us, Our Story, About Us pages and seeded team members');
     }
+    const destContactMigrationName = 'vasudhaiva-destinations-and-contact-v1';
+    const destContactMigration = await client.query(
+      'SELECT 1 FROM app_migrations WHERE migration_name = $1',
+      [destContactMigrationName]
+    );
+    if (destContactMigration.rowCount === 0) {
+      const destContactSql = fs.readFileSync(path.join(__dirname, 'db', 'destinations-and-contact.sql'), 'utf8');
+      await client.query(destContactSql);
+      await client.query(
+        'INSERT INTO app_migrations (migration_name) VALUES ($1)',
+        [destContactMigrationName]
+      );
+      console.log('[DB] Updated Destinations/Home regions and contact message workflow');
+    }
+    const teamPackagesMigrationName = 'vasudhaiva-team-and-packages-v1';
+    const teamPackagesMigration = await client.query(
+      'SELECT 1 FROM app_migrations WHERE migration_name = $1',
+      [teamPackagesMigrationName]
+    );
+    if (teamPackagesMigration.rowCount === 0) {
+      const teamPackagesSql = fs.readFileSync(path.join(__dirname, 'db', 'team-and-packages.sql'), 'utf8');
+      await client.query(teamPackagesSql);
+      await client.query(
+        'INSERT INTO app_migrations (migration_name) VALUES ($1)',
+        [teamPackagesMigrationName]
+      );
+      console.log('[DB] Separated /team page and seeded 10 rich destination packages');
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -313,6 +381,70 @@ export function initializeBackend() {
 // =====================================================================
 // PUBLIC API (frontend consumes these)
 // =====================================================================
+
+// Combined fast bootstrap endpoint (reduces 5 HTTP calls to 1 cached response)
+app.get('/api/bootstrap/:slug', async (req, res) => {
+  const slug = String(req.params.slug || 'home').toLowerCase();
+  const cacheKey = `bootstrap:${slug}`;
+  const cached = getCached(cacheKey);
+  if (cached) {
+    res.setHeader('X-Cache', 'HIT');
+    return res.json(cached);
+  }
+  try {
+    const [settingsRows, navbarRows, pageRows, reviewsRows, summaryRows, teamRows, destRows] = await Promise.all([
+      query('SELECT setting_key, setting_value FROM site_settings'),
+      query('SELECT * FROM navbar_items WHERE is_visible = TRUE ORDER BY sort_order ASC, id ASC'),
+      query('SELECT * FROM pages WHERE slug = $1 AND is_visible = TRUE LIMIT 1', [slug]),
+      query(`SELECT id, name, place, rating, comment, review_month, review_year
+             FROM customer_reviews WHERE is_visible = TRUE
+             ORDER BY created_at DESC, id DESC`),
+      query(`SELECT COUNT(*)::INTEGER AS count,
+                    COALESCE(ROUND(AVG(rating)::NUMERIC, 1), 0)::NUMERIC(2, 1) AS average
+             FROM customer_reviews WHERE is_visible = TRUE`),
+      query(`SELECT id, name, position, photo_url, tagline, bio, experience, specialities, languages, quote, phone, whatsapp_url, email, sort_order
+             FROM team_members WHERE is_visible = TRUE
+             ORDER BY sort_order ASC, id ASC`),
+      query(`SELECT * FROM destinations WHERE is_visible = TRUE ORDER BY sort_order ASC, id ASC`),
+    ]);
+    const settings = {};
+    for (const r of settingsRows) settings[r.setting_key] = r.setting_value;
+    let page = null;
+    if (pageRows.length) {
+      const sections = await query(
+        'SELECT * FROM sections WHERE page_id = $1 AND is_visible = TRUE ORDER BY sort_order ASC, id ASC',
+        [pageRows[0].id]
+      );
+      page = { ...pageRows[0], sections };
+    }
+    const payload = {
+      success: true,
+      settings,
+      items: navbarRows,
+      page,
+      reviews: reviewsRows,
+      summary: summaryRows[0] || { count: 0, average: 0 },
+      members: teamRows,
+      destinations: destRows,
+    };
+    setCached(cacheKey, payload);
+    res.setHeader('X-Cache', 'MISS');
+    res.json(payload);
+  } catch (e) {
+    if (!dbAvailable) {
+      return res.json({
+        success: true,
+        settings: fallbackSettings,
+        items: fallbackNavbar,
+        page: fallbackPages[slug] || null,
+        reviews: [],
+        summary: { count: 0, average: 0 },
+        members: [],
+      });
+    }
+    sendPublicError(res, e);
+  }
+});
 
 // Settings
 app.get('/api/settings', async (_req, res) => {
@@ -337,7 +469,8 @@ app.get('/api/version', async (_req, res) => {
         (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM navbar_items),
         (SELECT COUNT(*)::text || ':' || COALESCE(MAX(uploaded_at)::text, '') FROM media),
         (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM customer_reviews WHERE is_visible = TRUE),
-        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM team_members WHERE is_visible = TRUE)
+        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM team_members WHERE is_visible = TRUE),
+        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '') FROM destinations WHERE is_visible = TRUE)
       )) AS revision
     `);
     res.setHeader('Cache-Control', 'no-store');
@@ -462,7 +595,7 @@ app.post('/api/reviews', (req, res, next) => {
 app.get('/api/team', async (_req, res) => {
   try {
     const members = await query(
-      `SELECT id, name, position, photo_url, sort_order
+      `SELECT id, name, position, photo_url, tagline, bio, experience, specialities, languages, quote, phone, whatsapp_url, email, sort_order
        FROM team_members
        WHERE is_visible = TRUE
        ORDER BY sort_order ASC, id ASC`
@@ -470,6 +603,32 @@ app.get('/api/team', async (_req, res) => {
     res.json({ success: true, members });
   } catch (error) {
     if (!dbAvailable) return res.json({ success: true, members: [] });
+    sendPublicError(res, error);
+  }
+});
+
+// Destinations packages (public)
+app.get('/api/destinations', async (_req, res) => {
+  try {
+    const destinations = await query(
+      'SELECT * FROM destinations WHERE is_visible = TRUE ORDER BY sort_order ASC, id ASC'
+    );
+    res.json({ success: true, destinations });
+  } catch (error) {
+    if (!dbAvailable) return res.json({ success: true, destinations: [] });
+    sendPublicError(res, error);
+  }
+});
+
+app.get('/api/destinations/:slug', async (req, res) => {
+  try {
+    const rows = await query(
+      'SELECT * FROM destinations WHERE slug = $1 AND is_visible = TRUE LIMIT 1',
+      [String(req.params.slug || '').toLowerCase()]
+    );
+    if (!rows.length) return res.status(404).json({ success: false, error: 'Destination not found.' });
+    res.json({ success: true, destination: rows[0] });
+  } catch (error) {
     sendPublicError(res, error);
   }
 });
@@ -490,10 +649,17 @@ app.post('/api/contact', (req, res, next) => {
         !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       return res.status(400).json({ success: false, error: 'Name, email and message are required' });
     }
-    await query(
-      'INSERT INTO contact_messages (name, email, phone, message, status) VALUES ($1, $2, $3, $4, $5)',
-      [name.trim(), email.trim(), (phone || '').trim(), message.trim(), 'unsolved']
+    const inserted = await query(
+      'INSERT INTO contact_messages (name, email, phone, message, status) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+      [name.trim(), email.trim(), (phone || '').trim(), message.trim(), 'unread']
     );
+    notifyNewContact({
+      id: inserted[0]?.id,
+      name: name.trim(),
+      email: email.trim(),
+      phone: (phone || '').trim(),
+      message: message.trim(),
+    });
     res.json({ success: true, message: 'Message received. We will get back to you.' });
   } catch (e) {
     sendPublicError(res, e);
@@ -570,6 +736,13 @@ app.post('/admin/api/login', async (req, res) => {
            updated_at = NOW()`,
         [address]
       );
+      notifyAdminActivity({
+        action: 'Failed admin login attempt',
+        category: 'Security',
+        severity: 'warning',
+        summary: 'Someone entered an incorrect administrator password on the Verified Member Portal.',
+        ip: address,
+      });
       return res.status(401).json({ success: false, error: 'Invalid password' });
     }
 
@@ -583,6 +756,14 @@ app.post('/admin/api/login', async (req, res) => {
     );
     req.sessionToken = token;
     setSessionCookie(req, res);
+    notifyAdminActivity({
+      action: 'Admin logged in',
+      category: 'Login',
+      severity: 'login',
+      summary: 'An administrator successfully signed in to the Vasudhaiva Tourism Pvt. Ltd. Admin Panel.',
+      details: [['Session Duration', '8 hours']],
+      ip: address,
+    });
     res.json({ success: true });
   } catch (error) {
     console.error('[Admin] Login failed:', error);
@@ -599,6 +780,13 @@ app.post('/admin/api/logout', async (req, res) => {
       await query('DELETE FROM public.admin_sessions WHERE token_hash = $1', [tokenHash]);
     }
     setSessionCookie(req, res, true);
+    notifyAdminActivity({
+      action: 'Admin logged out',
+      category: 'Login',
+      severity: 'info',
+      summary: 'An administrator signed out of the Admin Panel.',
+      ip: req.ip || req.socket.remoteAddress || 'unknown',
+    });
     res.json({ success: true });
   } catch (error) {
     console.error('[Admin] Logout failed:', error);
@@ -612,9 +800,11 @@ app.get('/admin/api/stats', requireAdmin, async (_req, res) => {
     const pages = await query('SELECT COUNT(*) AS c FROM pages');
     const sections = await query('SELECT COUNT(*) AS c FROM sections');
     const media = await query('SELECT COUNT(*) AS c FROM media');
-    const contacts = await query("SELECT COUNT(*) AS c FROM contact_messages WHERE status='unsolved'");
+    const contacts = await query("SELECT COUNT(*) AS c FROM contact_messages WHERE status IN ('unread', 'unsolved', 'seen')");
+    const unreadContacts = await query("SELECT COUNT(*) AS c FROM contact_messages WHERE status IN ('unread', 'unsolved')");
     const reviews = await query('SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE is_visible = FALSE) AS pending FROM customer_reviews');
     const team = await query('SELECT COUNT(*) AS c FROM team_members');
+    const dests = await query('SELECT COUNT(*) AS c FROM destinations');
     res.json({
       success: true,
       stats: {
@@ -622,9 +812,12 @@ app.get('/admin/api/stats', requireAdmin, async (_req, res) => {
         sections: parseInt(sections[0].c, 10),
         media: parseInt(media[0].c, 10),
         unsolved_contacts: parseInt(contacts[0].c, 10),
+        unread_contacts: parseInt(unreadContacts[0].c, 10),
         reviews: parseInt(reviews[0].total, 10),
         pending_reviews: parseInt(reviews[0].pending, 10),
         team: parseInt(team[0].c, 10),
+        destinations: parseInt(dests[0].c, 10),
+        smtp_active: isSmtpConfigured(),
       },
     });
   } catch (e) {
@@ -696,6 +889,15 @@ app.put('/admin/api/settings/:key', requireAdmin, async (req, res) => {
        ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()`,
       [req.params.key, setting_value]
     );
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Updated setting: ${req.params.key}`,
+      category: 'Site Settings',
+      severity: 'success',
+      summary: `The website setting "${req.params.key}" was updated in the live database.`,
+      details: [['Setting Key', req.params.key], ['New Value', setting_value || '(empty)']],
+      ip: req.ip || '',
+    });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
@@ -769,6 +971,15 @@ app.post('/admin/api/pages', requireAdmin, async (req, res) => {
       [page.slug, page.title, page.is_navbar, page.navbar_order, page.is_visible]
     );
     await syncPageMenu(row[0]);
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Created page: ${page.title}`,
+      category: 'Pages',
+      severity: 'success',
+      summary: `A new page "${page.title}" (/${page.slug}) was added to the website.`,
+      details: [['Title', page.title], ['URL Slug', `/${page.slug}`], ['Visible', page.is_visible ? 'Yes' : 'No']],
+      ip: req.ip || '',
+    });
     res.json({ success: true, page: row[0] });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
@@ -788,6 +999,15 @@ app.put('/admin/api/pages/:id', requireAdmin, async (req, res) => {
     );
     if (!rows.length) return res.status(404).json({ success: false, error: 'Page not found.' });
     await syncPageMenu(rows[0]);
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Updated page: ${page.title}`,
+      category: 'Pages',
+      severity: 'info',
+      summary: `The page "${page.title}" (/${page.slug}) was updated.`,
+      details: [['Title', page.title], ['URL Slug', `/${page.slug}`], ['Visible', page.is_visible ? 'Yes' : 'No']],
+      ip: req.ip || '',
+    });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
@@ -797,8 +1017,18 @@ app.put('/admin/api/pages/:id', requireAdmin, async (req, res) => {
 app.delete('/admin/api/pages/:id', requireAdmin, async (req, res) => {
   try {
     if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid page ID.' });
+    const existing = await query('SELECT title, slug FROM pages WHERE id = $1', [req.params.id]);
     await query('DELETE FROM navbar_items WHERE page_id = $1', [req.params.id]);
     await query('DELETE FROM pages WHERE id = $1', [req.params.id]);
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Deleted page: ${existing[0]?.title || '#' + req.params.id}`,
+      category: 'Pages',
+      severity: 'danger',
+      summary: `A page was permanently removed from the website.`,
+      details: [['Page ID', req.params.id], ['Slug', existing[0]?.slug || 'unknown']],
+      ip: req.ip || '',
+    });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
@@ -881,6 +1111,15 @@ app.post('/admin/api/sections', requireAdmin, async (req, res) => {
       [section.page_id, section.section_type, section.title, section.content, section.media_url, section.is_visible, Number(nextOrder.rows[0].value)]
     );
     await client.query('COMMIT');
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Added section: ${section.title || section.section_type}`,
+      category: 'Sections',
+      severity: 'success',
+      summary: `A new "${section.section_type}" content section was added to page #${section.page_id}.`,
+      details: [['Type', section.section_type], ['Title', section.title || '(untitled)'], ['Visible', section.is_visible ? 'Yes' : 'No']],
+      ip: req.ip || '',
+    });
     res.json({ success: true, section: row.rows[0] });
   } catch (e) {
     if (client) await client.query('ROLLBACK');
@@ -927,6 +1166,15 @@ app.put('/admin/api/sections/:id', requireAdmin, async (req, res) => {
       [section.page_id, section.section_type, section.title, section.content, section.media_url, section.is_visible, order, req.params.id]
     );
     await client.query('COMMIT');
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Updated section: ${section.title || section.section_type}`,
+      category: 'Sections',
+      severity: 'info',
+      summary: `Section #${req.params.id} ("${section.section_type}") was updated and published live.`,
+      details: [['Section ID', req.params.id], ['Type', section.section_type], ['Title', section.title || '(untitled)']],
+      ip: req.ip || '',
+    });
     res.json({ success: true });
   } catch (e) {
     if (client) await client.query('ROLLBACK');
@@ -981,6 +1229,14 @@ app.post('/admin/api/sections/:id/move', requireAdmin, async (req, res) => {
       );
     }
     await client.query('COMMIT');
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Reordered section #${req.params.id}`,
+      category: 'Sections',
+      severity: 'info',
+      summary: `Section #${req.params.id} was moved ${direction}.`,
+      ip: req.ip || '',
+    });
     res.json({ success: true });
   } catch (e) {
     if (client) await client.query('ROLLBACK');
@@ -994,6 +1250,14 @@ app.delete('/admin/api/sections/:id', requireAdmin, async (req, res) => {
   try {
     if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid section ID.' });
     await query('DELETE FROM sections WHERE id = $1', [req.params.id]);
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Deleted section #${req.params.id}`,
+      category: 'Sections',
+      severity: 'danger',
+      summary: `Section #${req.params.id} was deleted.`,
+      ip: req.ip || '',
+    });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
@@ -1022,11 +1286,22 @@ function detectImageType(buffer) {
 app.get('/api/media/:id/image', async (req, res) => {
   try {
     if (!/^\d+$/.test(req.params.id)) return res.status(400).end();
-    const rows = await query('SELECT content_type, image_data FROM media WHERE id = $1 LIMIT 1', [req.params.id]);
-    if (!rows.length || !rows[0].image_data) return res.status(404).end();
-    res.setHeader('Content-Type', rows[0].content_type || 'application/octet-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.end(rows[0].image_data);
+    const id = req.params.id;
+    let entry = mediaCache.get(id);
+    if (!entry) {
+      const rows = await query('SELECT content_type, image_data, uploaded_at FROM media WHERE id = $1 LIMIT 1', [id]);
+      if (!rows.length || !rows[0].image_data) return res.status(404).end();
+      const buffer = rows[0].image_data;
+      const etag = `"${crypto.createHash('sha1').update(buffer).digest('hex').slice(0, 16)}"`;
+      entry = { contentType: rows[0].content_type || 'application/octet-stream', buffer, etag };
+      if (mediaCache.size > 40) mediaCache.delete(mediaCache.keys().next().value);
+      mediaCache.set(id, entry);
+    }
+    res.setHeader('Content-Type', entry.contentType);
+    res.setHeader('ETag', entry.etag);
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=86400');
+    if (req.headers['if-none-match'] === entry.etag) return res.status(304).end();
+    res.end(entry.buffer);
   } catch (error) {
     console.error('[Media] Image retrieval failed:', error);
     res.status(500).end();
@@ -1079,6 +1354,15 @@ app.post('/admin/api/media', requireAdmin, upload.single('file'), async (req, re
       await client.query('UPDATE media SET url = $1 WHERE id = $2', [url, id]);
       const media = await client.query('SELECT id, filename, url, alt_text, uploaded_at FROM media WHERE id = $1', [id]);
       await client.query('COMMIT');
+      clearPublicCache();
+      notifyAdminActivity({
+        action: `Uploaded image: ${media.rows[0].filename}`,
+        category: 'Media Library',
+        severity: 'success',
+        summary: `A new image (${contentType}) was uploaded to the Media Library.`,
+        details: [['Media ID', id], ['URL', url], ['Alt Text', media.rows[0].alt_text || '(none)']],
+        ip: req.ip || '',
+      });
       res.json({ success: true, media: media.rows[0] });
     } catch (error) {
       await client.query('ROLLBACK');
@@ -1139,6 +1423,16 @@ app.put('/admin/api/media/:id', requireAdmin, upload.single('file'), async (req,
         );
       }
       await client.query('COMMIT');
+      clearPublicCache();
+      invalidateMediaCache(req.params.id);
+      notifyAdminActivity({
+        action: `Updated media: ${filename.trim()}`,
+        category: 'Media Library',
+        severity: 'info',
+        summary: `Media item #${req.params.id} metadata${req.file ? ' and image file were' : ' was'} updated.`,
+        details: [['Media ID', req.params.id], ['Alt Text', alt_text.trim() || '(none)']],
+        ip: req.ip || '',
+      });
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
@@ -1160,6 +1454,15 @@ app.delete('/admin/api/media/:id', requireAdmin, async (req, res) => {
       if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     }
     await query('DELETE FROM media WHERE id = $1', [req.params.id]);
+    clearPublicCache();
+    invalidateMediaCache(req.params.id);
+    notifyAdminActivity({
+      action: `Deleted media #${req.params.id}`,
+      category: 'Media Library',
+      severity: 'danger',
+      summary: `Media item #${req.params.id} was deleted from the database.`,
+      ip: req.ip || '',
+    });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
@@ -1187,6 +1490,14 @@ app.patch('/admin/api/reviews/:id', requireAdmin, async (req, res) => {
       [req.body.is_visible, req.params.id]
     );
     if (!rows.length) return res.status(404).json({ success: false, error: 'Review not found.' });
+    clearPublicCache();
+    notifyAdminActivity({
+      action: req.body.is_visible ? `Approved review #${req.params.id}` : `Hidden review #${req.params.id}`,
+      category: 'Traveller Reviews',
+      severity: req.body.is_visible ? 'success' : 'warning',
+      summary: `Review #${req.params.id} visibility was set to ${req.body.is_visible ? 'Published' : 'Hidden'}.`,
+      ip: req.ip || '',
+    });
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
@@ -1198,6 +1509,14 @@ app.delete('/admin/api/reviews/:id', requireAdmin, async (req, res) => {
     if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid review ID.' });
     const rows = await query('DELETE FROM customer_reviews WHERE id = $1 RETURNING id', [req.params.id]);
     if (!rows.length) return res.status(404).json({ success: false, error: 'Review not found.' });
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Deleted review #${req.params.id}`,
+      category: 'Traveller Reviews',
+      severity: 'danger',
+      summary: `Traveller review #${req.params.id} was permanently deleted.`,
+      ip: req.ip || '',
+    });
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
@@ -1243,6 +1562,14 @@ app.post('/admin/api/navbar', requireAdmin, async (req, res) => {
         [label.trim(), url || '', is_visible !== false, Number(nextOrder.rows[0].value)]
       );
       await client.query('COMMIT');
+      clearPublicCache();
+      notifyAdminActivity({
+        action: `Added menu item: ${label.trim()}`,
+        category: 'Navbar Menu',
+        severity: 'success',
+        summary: `A new navigation item "${label.trim()}" (${url || '/'}) was added.`,
+        ip: req.ip || '',
+      });
       res.json({ success: true, item: row.rows[0] });
     } catch (error) {
       await client.query('ROLLBACK');
@@ -1266,6 +1593,14 @@ app.put('/admin/api/navbar/:id', requireAdmin, async (req, res) => {
       `UPDATE navbar_items SET label=$1, url=$2, is_visible=$3, updated_at=NOW() WHERE id=$4`,
       [label.trim(), url || '', is_visible !== false, req.params.id]
     );
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Updated menu item: ${label.trim()}`,
+      category: 'Navbar Menu',
+      severity: 'info',
+      summary: `Menu item #${req.params.id} was updated to "${label.trim()}" (${url || '/'}).`,
+      ip: req.ip || '',
+    });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
@@ -1378,10 +1713,22 @@ async function saveTeamPhotoToMedia(client, file, altText) {
 }
 
 app.post('/admin/api/team', requireAdmin, upload.single('photo'), async (req, res) => {
-  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-  const position = typeof req.body?.position === 'string' ? req.body.position.trim() : '';
-  const rawPhotoUrl = typeof req.body?.photo_url === 'string' ? req.body.photo_url.trim() : '';
-  const isVisible = req.body?.is_visible !== 'false' && req.body?.is_visible !== false;
+  const b = req.body || {};
+  const name = typeof b.name === 'string' ? b.name.trim() : '';
+  const position = typeof b.position === 'string' ? b.position.trim() : '';
+  const rawPhotoUrl = typeof b.photo_url === 'string' ? b.photo_url.trim() : '';
+  const tagline = typeof b.tagline === 'string' ? b.tagline.trim().slice(0, 200) : '';
+  const bio = typeof b.bio === 'string' ? b.bio.trim().slice(0, 4000) : '';
+  const experience = typeof b.experience === 'string' ? b.experience.trim().slice(0, 120) : '';
+  const specialities = typeof b.specialities === 'string' ? b.specialities.trim().slice(0, 500) : '';
+  const languages = typeof b.languages === 'string' ? b.languages.trim().slice(0, 160) : '';
+  const quote = typeof b.quote === 'string' ? b.quote.trim().slice(0, 400) : '';
+  const phone = (typeof b.phone === 'string' && b.phone.trim()) ? b.phone.trim().slice(0, 60) : '+91 8584071770';
+  const whatsappUrl = (typeof b.whatsapp_url === 'string' && b.whatsapp_url.trim())
+    ? b.whatsapp_url.trim().slice(0, 500)
+    : 'https://api.whatsapp.com/send/?phone=919432110710&text=Hello%2C+I%27d+like+to+talk+to+a+guide.&type=phone_number&app_absent=0';
+  const email = (typeof b.email === 'string' && b.email.trim()) ? b.email.trim().slice(0, 160) : 'info@vasudhaivatourism.com';
+  const isVisible = b.is_visible !== 'false' && b.is_visible !== false;
 
   if (!name || name.length > 120 || !position || position.length > 160) {
     return res.status(400).json({ success: false, error: 'Enter a valid member name and position.' });
@@ -1398,11 +1745,20 @@ app.post('/admin/api/team', requireAdmin, upload.single('photo'), async (req, re
     const photoUrl = req.file ? await saveTeamPhotoToMedia(client, req.file, name) : rawPhotoUrl;
     const nextOrder = await client.query('SELECT COALESCE(MAX(sort_order), 0) + 1 AS value FROM team_members');
     const inserted = await client.query(
-      `INSERT INTO team_members (name, position, photo_url, is_visible, sort_order)
-       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-      [name, position, photoUrl, isVisible, Number(nextOrder.rows[0].value)]
+      `INSERT INTO team_members (name, position, photo_url, tagline, bio, experience, specialities, languages, quote, phone, whatsapp_url, email, is_visible, sort_order)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+      [name, position, photoUrl, tagline, bio, experience, specialities, languages, quote, phone, whatsappUrl, email, isVisible, Number(nextOrder.rows[0].value)]
     );
     await client.query('COMMIT');
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Added team member: ${name}`,
+      category: 'Team Members',
+      severity: 'success',
+      summary: `${name} (${position}) was added to the /team page.`,
+      details: [['Name', name], ['Position', position], ['Experience', experience || '—'], ['Visible', isVisible ? 'Yes' : 'No']],
+      ip: req.ip || '',
+    });
     res.status(201).json({ success: true, member: inserted.rows[0] });
   } catch (e) {
     if (client) await client.query('ROLLBACK');
@@ -1416,10 +1772,22 @@ app.put('/admin/api/team/:id', requireAdmin, upload.single('photo'), async (req,
   if (!/^\d+$/.test(req.params.id)) {
     return res.status(400).json({ success: false, error: 'Invalid team member ID.' });
   }
-  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-  const position = typeof req.body?.position === 'string' ? req.body.position.trim() : '';
-  const rawPhotoUrl = typeof req.body?.photo_url === 'string' ? req.body.photo_url.trim() : '';
-  const isVisible = req.body?.is_visible !== 'false' && req.body?.is_visible !== false;
+  const b = req.body || {};
+  const name = typeof b.name === 'string' ? b.name.trim() : '';
+  const position = typeof b.position === 'string' ? b.position.trim() : '';
+  const rawPhotoUrl = typeof b.photo_url === 'string' ? b.photo_url.trim() : '';
+  const tagline = typeof b.tagline === 'string' ? b.tagline.trim().slice(0, 200) : '';
+  const bio = typeof b.bio === 'string' ? b.bio.trim().slice(0, 4000) : '';
+  const experience = typeof b.experience === 'string' ? b.experience.trim().slice(0, 120) : '';
+  const specialities = typeof b.specialities === 'string' ? b.specialities.trim().slice(0, 500) : '';
+  const languages = typeof b.languages === 'string' ? b.languages.trim().slice(0, 160) : '';
+  const quote = typeof b.quote === 'string' ? b.quote.trim().slice(0, 400) : '';
+  const phone = (typeof b.phone === 'string' && b.phone.trim()) ? b.phone.trim().slice(0, 60) : '+91 8584071770';
+  const whatsappUrl = (typeof b.whatsapp_url === 'string' && b.whatsapp_url.trim())
+    ? b.whatsapp_url.trim().slice(0, 500)
+    : 'https://api.whatsapp.com/send/?phone=919432110710&text=Hello%2C+I%27d+like+to+talk+to+a+guide.&type=phone_number&app_absent=0';
+  const email = (typeof b.email === 'string' && b.email.trim()) ? b.email.trim().slice(0, 160) : 'info@vasudhaivatourism.com';
+  const isVisible = b.is_visible !== 'false' && b.is_visible !== false;
 
   if (!name || name.length > 120 || !position || position.length > 160) {
     return res.status(400).json({ success: false, error: 'Enter a valid member name and position.' });
@@ -1442,11 +1810,22 @@ app.put('/admin/api/team/:id', requireAdmin, upload.single('photo'), async (req,
     }
     const updated = await client.query(
       `UPDATE team_members
-       SET name = $1, position = $2, photo_url = $3, is_visible = $4, updated_at = NOW()
-       WHERE id = $5 RETURNING *`,
-      [name, position, photoUrl, isVisible, req.params.id]
+       SET name = $1, position = $2, photo_url = $3, tagline = $4, bio = $5, experience = $6,
+           specialities = $7, languages = $8, quote = $9, phone = $10, whatsapp_url = $11, email = $12,
+           is_visible = $13, updated_at = NOW()
+       WHERE id = $14 RETURNING *`,
+      [name, position, photoUrl, tagline, bio, experience, specialities, languages, quote, phone, whatsappUrl, email, isVisible, req.params.id]
     );
     await client.query('COMMIT');
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Updated team member: ${name}`,
+      category: 'Team Members',
+      severity: 'info',
+      summary: `Team member profile #${req.params.id} (${name}) was updated.`,
+      details: [['Name', name], ['Position', position], ['Photo Changed', req.file ? 'Yes' : 'No'], ['Visible', isVisible ? 'Yes' : 'No']],
+      ip: req.ip || '',
+    });
     res.json({ success: true, member: updated.rows[0] });
   } catch (e) {
     if (client) await client.query('ROLLBACK');
@@ -1490,6 +1869,14 @@ app.post('/admin/api/team/:id/move', requireAdmin, async (req, res) => {
       await client.query('UPDATE team_members SET sort_order = $1, updated_at = NOW() WHERE id = $2', [current.sort_order, neighbor.id]);
     }
     await client.query('COMMIT');
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Reordered team member #${req.params.id}`,
+      category: 'Team Members',
+      severity: 'info',
+      summary: `Team member #${req.params.id} was moved ${direction}.`,
+      ip: req.ip || '',
+    });
     res.json({ success: true });
   } catch (error) {
     if (client) await client.query('ROLLBACK');
@@ -1502,8 +1889,237 @@ app.post('/admin/api/team/:id/move', requireAdmin, async (req, res) => {
 app.delete('/admin/api/team/:id', requireAdmin, async (req, res) => {
   try {
     if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid team member ID.' });
-    const rows = await query('DELETE FROM team_members WHERE id = $1 RETURNING id', [req.params.id]);
+    const rows = await query('DELETE FROM team_members WHERE id = $1 RETURNING id, name', [req.params.id]);
     if (!rows.length) return res.status(404).json({ success: false, error: 'Team member not found.' });
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Deleted team member: ${rows[0].name}`,
+      category: 'Team Members',
+      severity: 'danger',
+      summary: `Team member "${rows[0].name}" (#${req.params.id}) was deleted.`,
+      ip: req.ip || '',
+    });
+    res.json({ success: true });
+  } catch (e) {
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+// ----- Destinations (rich package CRUD) -----
+function parseJsonArrayField(raw, fallback = []) {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function slugifyDestination(value) {
+  return String(value || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 100);
+}
+
+app.get('/admin/api/destinations', requireAdmin, async (_req, res) => {
+  try {
+    const rows = await query('SELECT * FROM destinations ORDER BY sort_order ASC, id ASC');
+    res.json({ success: true, destinations: rows });
+  } catch (e) {
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+app.post('/admin/api/destinations', requireAdmin, upload.single('hero_file'), async (req, res) => {
+  const b = req.body || {};
+  const name = typeof b.name === 'string' ? b.name.trim() : '';
+  const slug = slugifyDestination(b.slug || name);
+  const code = typeof b.code === 'string' ? b.code.trim().slice(0, 40) : '';
+  const region = typeof b.region === 'string' ? b.region.trim().slice(0, 100) : 'India';
+  const duration = typeof b.duration === 'string' ? b.duration.trim().slice(0, 80) : '';
+  const nightsSummary = typeof b.nights_summary === 'string' ? b.nights_summary.trim().slice(0, 220) : '';
+  const tripType = typeof b.trip_type === 'string' && b.trip_type.trim() ? b.trip_type.trim().slice(0, 80) : 'Responsible Journey';
+  const priceDisplay = typeof b.price_display === 'string' && b.price_display.trim() ? b.price_display.trim().slice(0, 80) : 'On Request';
+  const priceNote = typeof b.price_note === 'string' && b.price_note.trim() ? b.price_note.trim().slice(0, 160) : 'Varies by travel date & season';
+  const shortDesc = typeof b.short_description === 'string' ? b.short_description.trim().slice(0, 2000) : '';
+  const rawHero = typeof b.hero_image === 'string' ? b.hero_image.trim() : '';
+  const isFeatured = b.is_featured_home === 'true' || b.is_featured_home === true;
+  const isVisible = b.is_visible !== 'false' && b.is_visible !== false;
+
+  if (!name || !slug) {
+    return res.status(400).json({ success: false, error: 'Enter a valid destination name and URL slug.' });
+  }
+
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('vasudhaiva-dest-order'))");
+    const heroImage = req.file ? await saveTeamPhotoToMedia(client, req.file, name) : (isSafeMediaUrl(rawHero) ? rawHero : '');
+    const nextOrder = await client.query('SELECT COALESCE(MAX(sort_order), 0) + 1 AS value FROM destinations');
+    const inserted = await client.query(
+      `INSERT INTO destinations (
+        slug, code, name, region, duration, nights_summary, trip_type,
+        price_display, price_note, short_description, hero_image,
+        gallery_images, highlights, glance_rows, inclusions, exclusions, itinerary,
+        is_featured_home, is_visible, sort_order
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17::jsonb,$18,$19,$20)
+      RETURNING *`,
+      [
+        slug, code, name, region, duration, nightsSummary, tripType,
+        priceDisplay, priceNote, shortDesc, heroImage,
+        JSON.stringify(parseJsonArrayField(b.gallery_images, [])),
+        JSON.stringify(parseJsonArrayField(b.highlights, [])),
+        JSON.stringify(parseJsonArrayField(b.glance_rows, [])),
+        JSON.stringify(parseJsonArrayField(b.inclusions, [])),
+        JSON.stringify(parseJsonArrayField(b.exclusions, [])),
+        JSON.stringify(parseJsonArrayField(b.itinerary, [])),
+        isFeatured, isVisible, Number(nextOrder.rows[0].value),
+      ]
+    );
+    await client.query('COMMIT');
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Added destination package: ${name}`,
+      category: 'Destinations',
+      severity: 'success',
+      summary: `New destination "${name}" (/destination/${slug}) was added.`,
+      details: [['Code', code || '—'], ['Region', region], ['Duration', duration || '—'], ['Price', priceDisplay]],
+      ip: req.ip || '',
+    });
+    res.status(201).json({ success: true, destination: inserted.rows[0] });
+  } catch (e) {
+    if (client) await client.query('ROLLBACK');
+    res.status(e.status || 500).json({ success: false, error: e.message });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+app.put('/admin/api/destinations/:id', requireAdmin, upload.single('hero_file'), async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid destination ID.' });
+  const b = req.body || {};
+  const name = typeof b.name === 'string' ? b.name.trim() : '';
+  const slug = slugifyDestination(b.slug || name);
+  const code = typeof b.code === 'string' ? b.code.trim().slice(0, 40) : '';
+  const region = typeof b.region === 'string' ? b.region.trim().slice(0, 100) : 'India';
+  const duration = typeof b.duration === 'string' ? b.duration.trim().slice(0, 80) : '';
+  const nightsSummary = typeof b.nights_summary === 'string' ? b.nights_summary.trim().slice(0, 220) : '';
+  const tripType = typeof b.trip_type === 'string' && b.trip_type.trim() ? b.trip_type.trim().slice(0, 80) : 'Responsible Journey';
+  const priceDisplay = typeof b.price_display === 'string' && b.price_display.trim() ? b.price_display.trim().slice(0, 80) : 'On Request';
+  const priceNote = typeof b.price_note === 'string' && b.price_note.trim() ? b.price_note.trim().slice(0, 160) : 'Varies by travel date & season';
+  const shortDesc = typeof b.short_description === 'string' ? b.short_description.trim().slice(0, 2000) : '';
+  const rawHero = typeof b.hero_image === 'string' ? b.hero_image.trim() : '';
+  const isFeatured = b.is_featured_home === 'true' || b.is_featured_home === true;
+  const isVisible = b.is_visible !== 'false' && b.is_visible !== false;
+
+  if (!name || !slug) return res.status(400).json({ success: false, error: 'Enter a valid destination name and URL slug.' });
+
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const existing = await client.query('SELECT * FROM destinations WHERE id = $1 FOR UPDATE', [req.params.id]);
+    if (!existing.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: 'Destination not found.' });
+    }
+    const heroImage = req.file ? await saveTeamPhotoToMedia(client, req.file, name) : (isSafeMediaUrl(rawHero) && rawHero ? rawHero : existing.rows[0].hero_image);
+    const updated = await client.query(
+      `UPDATE destinations SET
+        slug=$1, code=$2, name=$3, region=$4, duration=$5, nights_summary=$6, trip_type=$7,
+        price_display=$8, price_note=$9, short_description=$10, hero_image=$11,
+        gallery_images=$12::jsonb, highlights=$13::jsonb, glance_rows=$14::jsonb,
+        inclusions=$15::jsonb, exclusions=$16::jsonb, itinerary=$17::jsonb,
+        is_featured_home=$18, is_visible=$19, updated_at=NOW()
+       WHERE id=$20 RETURNING *`,
+      [
+        slug, code, name, region, duration, nightsSummary, tripType,
+        priceDisplay, priceNote, shortDesc, heroImage,
+        JSON.stringify(parseJsonArrayField(b.gallery_images, existing.rows[0].gallery_images)),
+        JSON.stringify(parseJsonArrayField(b.highlights, existing.rows[0].highlights)),
+        JSON.stringify(parseJsonArrayField(b.glance_rows, existing.rows[0].glance_rows)),
+        JSON.stringify(parseJsonArrayField(b.inclusions, existing.rows[0].inclusions)),
+        JSON.stringify(parseJsonArrayField(b.exclusions, existing.rows[0].exclusions)),
+        JSON.stringify(parseJsonArrayField(b.itinerary, existing.rows[0].itinerary)),
+        isFeatured, isVisible, req.params.id,
+      ]
+    );
+    await client.query('COMMIT');
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Updated destination package: ${name}`,
+      category: 'Destinations',
+      severity: 'info',
+      summary: `Destination package "${name}" (/destination/${slug}) was updated.`,
+      details: [['Code', code || '—'], ['Region', region], ['Duration', duration || '—'], ['Price', priceDisplay]],
+      ip: req.ip || '',
+    });
+    res.json({ success: true, destination: updated.rows[0] });
+  } catch (e) {
+    if (client) await client.query('ROLLBACK');
+    res.status(e.status || 500).json({ success: false, error: e.message });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+app.post('/admin/api/destinations/:id/move', requireAdmin, async (req, res) => {
+  const { direction } = req.body || {};
+  if (!/^\d+$/.test(req.params.id) || !['up', 'down'].includes(direction)) {
+    return res.status(400).json({ success: false, error: 'Choose a valid destination and direction.' });
+  }
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('vasudhaiva-dest-order'))");
+    const currentResult = await client.query('SELECT id, sort_order FROM destinations WHERE id = $1 FOR UPDATE', [req.params.id]);
+    if (!currentResult.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: 'Destination not found.' });
+    }
+    const current = currentResult.rows[0];
+    const comparison = direction === 'up' ? '<' : '>';
+    const ordering = direction === 'up' ? 'DESC' : 'ASC';
+    const neighborResult = await client.query(
+      `SELECT id, sort_order FROM destinations WHERE sort_order ${comparison} $1 ORDER BY sort_order ${ordering}, id ${ordering} LIMIT 1 FOR UPDATE`,
+      [current.sort_order]
+    );
+    if (neighborResult.rowCount) {
+      const neighbor = neighborResult.rows[0];
+      await client.query('UPDATE destinations SET sort_order = $1, updated_at = NOW() WHERE id = $2', [neighbor.sort_order, current.id]);
+      await client.query('UPDATE destinations SET sort_order = $1, updated_at = NOW() WHERE id = $2', [current.sort_order, neighbor.id]);
+    }
+    await client.query('COMMIT');
+    clearPublicCache();
+    res.json({ success: true });
+  } catch (e) {
+    if (client) await client.query('ROLLBACK');
+    res.status(500).json({ success: false, error: e.message });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+app.delete('/admin/api/destinations/:id', requireAdmin, async (req, res) => {
+  try {
+    if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid destination ID.' });
+    const rows = await query('DELETE FROM destinations WHERE id = $1 RETURNING id, name', [req.params.id]);
+    if (!rows.length) return res.status(404).json({ success: false, error: 'Destination not found.' });
+    clearPublicCache();
+    notifyAdminActivity({
+      action: `Deleted destination: ${rows[0].name}`,
+      category: 'Destinations',
+      severity: 'danger',
+      summary: `Destination package "${rows[0].name}" (#${req.params.id}) was deleted.`,
+      ip: req.ip || '',
+    });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
@@ -1523,24 +2139,107 @@ app.get('/admin/api/contacts', requireAdmin, async (_req, res) => {
 app.patch('/admin/api/contacts/:id', requireAdmin, async (req, res) => {
   try {
     const { status } = req.body;
-    if (!/^\d+$/.test(req.params.id) || !['solved', 'unsolved'].includes(status)) {
+    if (!/^\d+$/.test(req.params.id) || !['unread', 'seen', 'unsolved', 'solved'].includes(status)) {
       return res.status(400).json({ success: false, error: 'Choose a valid message status.' });
     }
-    await query(
-      'UPDATE contact_messages SET status = $1, updated_at = NOW() WHERE id = $2',
-      [status, req.params.id]
+    const normalized = status === 'unsolved' ? 'seen' : status;
+    const rows = await query(
+      `UPDATE contact_messages
+       SET status = $1,
+           seen_at = CASE WHEN $1 IN ('seen', 'solved') THEN COALESCE(seen_at, NOW()) ELSE NULL END,
+           updated_at = NOW()
+       WHERE id = $2
+       RETURNING id, name, email, status`,
+      [normalized, req.params.id]
     );
-    res.json({ success: true });
+    if (!rows.length) return res.status(404).json({ success: false, error: 'Contact message not found.' });
+    const labelMap = { unread: 'Unread', seen: 'Unsolved (Seen)', solved: 'Solved' };
+    notifyAdminActivity({
+      action: `Marked enquiry #${req.params.id} as ${labelMap[normalized] || normalized}`,
+      category: 'Contact Messages',
+      severity: normalized === 'solved' ? 'success' : 'info',
+      summary: `Contact enquiry from ${rows[0].name} (${rows[0].email}) was marked as ${labelMap[normalized] || normalized}.`,
+      ip: req.ip || '',
+    });
+    res.json({ success: true, status: normalized });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+app.post('/admin/api/contacts/:id/reply', requireAdmin, async (req, res) => {
+  try {
+    if (!/^\d+$/.test(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'Invalid message ID.' });
+    }
+    const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : '';
+    const replyMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const markSolved = req.body?.mark_solved !== false;
+    if (!subject || subject.length > 200 || !replyMessage || replyMessage.length > 10000) {
+      return res.status(400).json({ success: false, error: 'Enter a valid email subject and reply message.' });
+    }
+    const rows = await query('SELECT * FROM contact_messages WHERE id = $1 LIMIT 1', [req.params.id]);
+    if (!rows.length) return res.status(404).json({ success: false, error: 'Contact message not found.' });
+    const contact = rows[0];
+    if (!contact.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email)) {
+      return res.status(400).json({ success: false, error: 'This enquiry does not have a valid customer email.' });
+    }
+
+    await sendCustomerReplyEmail({
+      toEmail: contact.email,
+      toName: contact.name,
+      subject,
+      replyMessage,
+      originalMessage: contact.message,
+    });
+
+    const newStatus = markSolved ? 'solved' : 'seen';
+    const updated = await query(
+      `UPDATE contact_messages
+       SET status = $1,
+           seen_at = COALESCE(seen_at, NOW()),
+           replied_at = NOW(),
+           reply_subject = $2,
+           reply_message = $3,
+           updated_at = NOW()
+       WHERE id = $4
+       RETURNING *`,
+      [newStatus, subject, replyMessage, req.params.id]
+    );
+
+    notifyAdminActivity({
+      action: `Replied to customer: ${contact.name}`,
+      category: 'Customer Reply',
+      severity: 'success',
+      summary: `A reply email was sent from tourismvasudhaiva@gmail.com to ${contact.email}.`,
+      details: [
+        ['Customer', `${contact.name} <${contact.email}>`],
+        ['Subject', subject],
+        ['Status', newStatus === 'solved' ? 'Solved' : 'Unsolved (Seen)'],
+        ['Reply Sent', replyMessage],
+      ],
+      ip: req.ip || '',
+    });
+
+    res.json({ success: true, contact: updated[0] });
+  } catch (e) {
+    console.error('[SMTP] Failed to reply to contact:', e);
+    res.status(500).json({ success: false, error: e.message || 'Unable to send email reply.' });
   }
 });
 
 app.delete('/admin/api/contacts/:id', requireAdmin, async (req, res) => {
   try {
     if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid message ID.' });
-    const rows = await query('DELETE FROM contact_messages WHERE id = $1 RETURNING id', [req.params.id]);
+    const rows = await query('DELETE FROM contact_messages WHERE id = $1 RETURNING id, name, email', [req.params.id]);
     if (!rows.length) return res.status(404).json({ success: false, error: 'Contact message not found.' });
+    notifyAdminActivity({
+      action: `Deleted enquiry #${req.params.id}`,
+      category: 'Contact Messages',
+      severity: 'danger',
+      summary: `Contact message from ${rows[0].name} (${rows[0].email}) was permanently deleted.`,
+      ip: req.ip || '',
+    });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });

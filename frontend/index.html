@@ -4,8 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vasudhaiva Tourism Pvt. Ltd.</title>
+<link rel="preconnect" href="https://images.unsplash.com" crossorigin>
 <link id="siteFavicon" rel="icon" type="image/png" href="/assets/vasudhaiva-logo.png?v=2">
 <link rel="apple-touch-icon" href="/assets/vasudhaiva-logo.png?v=2">
+<script>
+  try {
+    var savedTheme = localStorage.getItem('vt_theme');
+    var theme = savedTheme === 'dark' || savedTheme === 'light' ? savedTheme : 'light';
+    document.documentElement.setAttribute('data-theme', theme);
+  } catch (e) {
+    document.documentElement.setAttribute('data-theme', 'light');
+  }
+</script>
 
 <style>
 /* latin-ext */
@@ -384,12 +394,16 @@ body.rec #cur.down{width:62px;height:62px;margin:-31px 0 0 -31px;border-width:7p
 .destination-option:hover{background:#f7e3d6}
 @media(max-width:640px){.site-footer{padding:28px 20px}.extra-sections{padding:10px 20px 60px}.contact-form{grid-template-columns:1fr}}
 </style>
-<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/site.css?v=3">
 </head>
 <body class="expedition-site">
   <header class="site-nav" id="siteNav">
     <a class="site-brand" href="/" id="brandName" aria-label="Vasudhaiva Tourism Pvt. Ltd. home"></a>
     <nav class="site-menu" id="navLinks" aria-label="Main navigation"></nav>
+    <button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch to light theme" title="Toggle light / dark theme">
+      <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2.5M12 19v2.5M4.2 4.2l1.8 1.8M18 18l1.8 1.8M2.5 12H5M19 12h2.5M4.2 19.8 6 18M18 6l1.8-1.8"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
+    </button>
     <a class="site-button site-button-orange nav-cta" href="/contact">Plan an odyssey <span>↗</span></a>
     <button class="menu-toggle" id="menuToggle" type="button" aria-label="Open menu" aria-expanded="false">
       <span></span><span></span>
@@ -404,6 +418,6 @@ body.rec #cur.down{width:62px;height:62px;margin:-31px 0 0 -31px;border-width:7p
     <div id="footerSocial" aria-label="Social and contact links"></div>
     <span class="footer-copy">© <span id="footerYear"></span> Vasudhaiva® Tourism Pvt. Ltd. · Est. 2018 · The world is one family.</span>
   </footer>
-  <script src="/js/main.js" defer></script>
+  <script src="/js/main.js?v=3" defer></script>
 </body>
 </html>

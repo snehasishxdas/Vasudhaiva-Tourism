@@ -6,8 +6,16 @@
   <title>Admin Panel — Vasudhaiva Tourism Pvt. Ltd.</title>
   <link rel="icon" type="image/png" href="/assets/vasudhaiva-logo.png?v=2">
   <link rel="apple-touch-icon" href="/assets/vasudhaiva-logo.png?v=2">
-  <link rel="stylesheet" href="/assets/site.css">
-  <link rel="stylesheet" href="css/style.css">
+  <script>
+    try {
+      var savedTheme = localStorage.getItem('vt_theme');
+      document.documentElement.setAttribute('data-theme', savedTheme === 'dark' ? 'dark' : 'light');
+    } catch (e) {
+      document.documentElement.setAttribute('data-theme', 'light');
+    }
+  </script>
+  <link rel="stylesheet" href="/assets/site.css?v=3">
+  <link rel="stylesheet" href="css/style.css?v=3">
 </head>
 <body class="expedition-site admin-site">
 
@@ -44,6 +52,7 @@
         <button type="button" class="nav-item" data-section="settings">Site Settings</button>
         <button type="button" class="nav-item" data-section="pages">Pages</button>
         <button type="button" class="nav-item" data-section="sections">Sections</button>
+        <button type="button" class="nav-item" data-section="destinations">Destinations</button>
         <button type="button" class="nav-item" data-section="team">Team Members</button>
         <button type="button" class="nav-item" data-section="media">Media Library</button>
         <button type="button" class="nav-item" data-section="navbar">Navbar Menu</button>
@@ -51,6 +60,7 @@
         <button type="button" class="nav-item" data-section="reviews">Traveller Reviews</button>
       </div>
       <div class="admin-nav-actions">
+        <button type="button" class="btn btn-outline" id="adminThemeToggle">☀ Light Theme</button>
         <a href="/" class="btn btn-outline">View Website</a>
         <button class="btn btn-primary" id="logoutBtn">Logout</button>
       </div>
@@ -66,6 +76,7 @@
       <div class="stats-grid" id="stats" hidden>
         <div class="stat-card"><div class="stat-value" id="statPages">0</div><div class="stat-label">Pages</div></div>
         <div class="stat-card"><div class="stat-value" id="statSections">0</div><div class="stat-label">Sections</div></div>
+        <div class="stat-card"><div class="stat-value" id="statDestinations">0</div><div class="stat-label">Destinations</div></div>
         <div class="stat-card"><div class="stat-value" id="statTeam">0</div><div class="stat-label">Team Members</div></div>
         <div class="stat-card"><div class="stat-value" id="statMedia">0</div><div class="stat-label">Media Items</div></div>
         <div class="stat-card stat-alert"><div class="stat-value" id="statContacts">0</div><div class="stat-label">Unread Messages</div></div>
@@ -80,6 +91,7 @@
           <div class="quick-actions">
             <a class="q-card" onclick="showSection('pages')"><span class="q-icon">📄</span><div><div class="q-title">Pages</div><div class="q-desc">Add, edit, delete webpages</div></div></a>
             <a class="q-card" onclick="showSection('sections')"><span class="q-icon">🧱</span><div><div class="q-title">Sections</div><div class="q-desc">Edit content blocks on each page</div></div></a>
+            <a class="q-card" onclick="showSection('destinations')"><span class="q-icon">🏔️</span><div><div class="q-title">Destinations</div><div class="q-desc">Packages, itinerary &amp; pricing</div></div></a>
             <a class="q-card" onclick="showSection('team')"><span class="q-icon">👥</span><div><div class="q-title">Team Members</div><div class="q-desc">Manage photos, names &amp; roles</div></div></a>
             <a class="q-card" onclick="showSection('media')"><span class="q-icon">🖼️</span><div><div class="q-title">Media Library</div><div class="q-desc">Upload and manage website images</div></div></a>
             <a class="q-card" onclick="showSection('navbar')"><span class="q-icon">🧭</span><div><div class="q-title">Navbar Menu</div><div class="q-desc">Reorder and rename navigation links</div></div></a>
@@ -128,6 +140,19 @@
         </div>
       </section>
 
+      <!-- Destinations -->
+      <section id="view-destinations" class="admin-view hide">
+        <div class="toolbar">
+          <button class="btn btn-primary" onclick="openDestinationModal()">+ Add Destination Package</button>
+          <button class="btn btn-outline" onclick="loadDestinations()">Refresh</button>
+        </div>
+        <div class="card">
+          <h3>Destination Packages</h3>
+          <p class="muted">Manage every destination card and detail page (<code>/destination/slug</code>) — duration, package code, night stays, highlights, day-wise trip plan, inclusions, exclusions, and full itinerary. Changes go live immediately.</p>
+          <div class="team-admin-grid" id="destinationsGrid"></div>
+        </div>
+      </section>
+
       <!-- Team Members -->
       <section id="view-team" class="admin-view hide">
         <div class="toolbar">
@@ -136,7 +161,7 @@
         </div>
         <div class="card">
           <h3>Team Members</h3>
-          <p class="muted">Displayed on the About Us page (3 per row on desktop). Upload JPG, JPEG, or PNG photos — updates go live instantly.</p>
+          <p class="muted">Displayed on the dedicated <strong>/team</strong> page (1 detailed profile per row with Call &amp; WhatsApp buttons). New members come pre-filled with template details you can edit part-by-part.</p>
           <div class="team-admin-grid" id="teamGrid"></div>
         </div>
       </section>
@@ -171,10 +196,11 @@
       <section id="view-contacts" class="admin-view hide">
         <div class="toolbar">
           <button class="btn btn-outline" onclick="loadContacts()">Refresh</button>
+          <span class="smtp-pill" id="smtpBadge">SMTP: Active</span>
         </div>
         <div class="card">
           <h3>Contact Messages</h3>
-          <p class="muted">Mark submissions solved or unsolved, or permanently delete them from the database.</p>
+          <p class="muted">Track <strong>Unread</strong>, <strong>Unsolved (Seen)</strong>, and <strong>Solved</strong> enquiries. Click <strong>Reply</strong> to email the customer directly from <code>tourismvasudhaiva@gmail.com</code>.</p>
           <div class="table-wrap" id="contactsTable"></div>
         </div>
       </section>
@@ -199,6 +225,6 @@
     <button class="modal-close" id="genericModalClose">&times;</button>
   </div>
 
-  <script src="js/app.js"></script>
+  <script src="js/app.js?v=3"></script>
 </body>
 </html>
